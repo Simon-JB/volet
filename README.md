@@ -1,85 +1,66 @@
 # Volet
 
-**A fast, keyboard-first file manager for macOS.**
+A two-pane file manager for macOS, made to be used from the keyboard.
 
-Volet shows your files in two panes side by side, so moving and copying between folders takes a key or a drag. You can do everything from the keyboard, the mouse works everywhere too, and Finder stays on your Mac if you still want it.
+[Download](https://github.com/Simon-JB/volet/releases/latest). Requires macOS 14+ and Apple silicon.
 
-It's a native Mac app, small and free, and it's open source: if something doesn't suit you, change it.
+## Features
 
-[**Download Volet for Mac**](https://github.com/Simon-JB/volet/releases/latest) · macOS 14 or later · Apple silicon (M1 or newer)
-
----
-
-## Why Volet
-
-**Panes, not windows.** Two folders side by side, or as many as you like. Press `F5` `↩` to copy to the other pane, `F6` `↩` to move, or just drag. Add tabs to keep several places open.
-
-**Type to get anywhere.** Start typing in a folder to filter it (`ff` finds `fast-finder`, accents don't matter). `⌘K` jumps to any folder, finds any file by name or by the words inside it, and runs any command, all from one box. It learns where you go and puts those places first.
-
-**Folder sizes, always.** Every folder shows its size, worked out in the background and kept up to date as files change. Sort by size and see at once what fills your disk.
-
-**Copies that don't get in your way.** Copies, moves and trash run side by side in the background. Pause them, queue them, cancel them, retry them. Undo any file operation with `⌘Z`.
-
-**Nothing is lost by accident.** Volet never overwrites a file: a replaced item goes to the Trash. Copies only take their final name once they're complete. Deleting for good always asks first.
-
-**Tools built in:**
-- **Disk map:** every folder drawn as large as the space it takes.
-- **Find duplicates:** files with the same contents, whatever their names. Tick the ones to clear and one copy of each is always kept.
-- **Compare and sync:** two folders side by side, showing what's missing, newer or different, then synced in one step.
-- **Archives as folders:** open a zip, tar, 7z or rar and browse it without unpacking it.
-- **Preview pane, Quick Look, quick actions** (rotate pictures, make a PDF, remove a background) and your Shortcuts and Services.
-- **Network drives** that load in the background, so a slow server never freezes the app.
-
-**Feels like a Mac app.** Native AppKit, no dependencies, a few megabytes in size, and it opens instantly. It respects "Reduce motion", it handles keyboard layouts such as AZERTY, and it can [take over from Finder](docs/GUIDE.md#replacing-finder) as your default file manager.
+- Two or more panes side by side, with tabs.
+- Type in a folder to filter it. `⌘K` finds folders, files (by name or content) and commands.
+- Folder sizes are calculated automatically and kept up to date.
+- Copies and moves run in the background. You can pause, queue or cancel them.
+- Every file operation can be undone with `⌘Z`.
+- Files are never overwritten: replaced items go to the Trash.
+- Opens zip, tar, 7z and rar archives like folders.
+- Disk usage map, duplicate finder, folder compare and sync.
+- Preview pane, Quick Look, Shortcuts and Services.
+- Network drives load in the background.
+- Can be set as the default file manager instead of Finder.
+- Native AppKit, no dependencies.
 
 ## Install
 
-1. Download `Volet-<version>.dmg` from the [Releases page](https://github.com/Simon-JB/volet/releases/latest).
-2. Open it and drag **Volet** to **Applications**.
-3. Launch it. Volet asks for the access it needs: **Full Disk Access** to see everything, or just Desktop, Documents and Downloads.
+1. Download `Volet-<version>.dmg` from [Releases](https://github.com/Simon-JB/volet/releases/latest).
+2. Drag Volet to Applications.
+3. On first launch, grant Full Disk Access, or just access to Desktop, Documents and Downloads.
 
-A short tour follows the first launch. Five animated pages cover panes, copying and tabs, then you try them out on sample files in a practice folder that is removed afterwards. You can watch it again from **Help › Welcome Tour**.
+A short tour runs on first launch. Replay it from Help › Welcome Tour.
 
-Volet doesn't update itself. New versions appear on the [Releases page](https://github.com/Simon-JB/volet/releases).
+Volet does not update itself. Check Releases for new versions.
 
-To uninstall, drag Volet from Applications to the Trash.
+## Basic keys
 
-## First keys to learn
-
-| Key | Does |
+| Key | Action |
 | --- | --- |
-| just type | Filter the current folder |
-| `↩` `→` / `←` | Open / go up |
-| `⇥` | Switch pane |
-| `F5` / `F6` | Copy / move, to the other pane by default |
-| `⌘K` | Go to, find or do anything |
+| type | Filter the folder |
+| `↩` / `←` | Open / go up |
+| `⇥` | Next pane |
+| `F5` / `F6` | Copy / move |
+| `⌘K` | Go to, find, run a command |
 | `Space` | Quick Look |
-| `⌘Z` | Undo the last file operation |
-| `?` | Every shortcut on one page |
+| `⌘Z` | Undo |
+| `?` | All shortcuts |
 
-The [guide](docs/GUIDE.md) covers every key and every feature.
+Full reference: [docs/GUIDE.md](docs/GUIDE.md).
 
-## Make it yours: fork it
+## Fork it
 
-Volet is a personal project, shared so others can shape it to their own taste. **Forking is welcome.** Change the keys, the look or the behaviour, add the feature you've always wanted, and make it your own. If you build something others would like, open a pull request or tell people about your fork.
+Forks are welcome. Change what you don't like, add what you need, and send a pull request if others might want it.
 
-The code is plain Swift with no dependencies. You only need Apple's Command Line Tools, not Xcode.
+Build with Apple's Command Line Tools (Xcode not required):
 
 ```bash
-git clone https://github.com/<you>/volet.git
-cd volet
-./scripts/build-app.sh        # builds build/Volet.app ("debug" for a quicker build)
-./scripts/test.sh             # tests for the file engine
-./scripts/bench.sh            # launch time, memory and speed of common actions
+./scripts/build-app.sh    # builds build/Volet.app
+./scripts/test.sh         # runs the tests
 ```
 
-Where things are:
-- `Sources/FastFinderCore`: the file engine, covering folder reading, search, sizes and file operations. It has no interface code and is fully tested. ("Fast Finder" was Volet's first name.)
-- `Sources/FastFinder`: the interface. Every command is defined in `Actions.swift`, which is the best place to start.
-- Set `FF_HOME=/some/folder` to try the app on a sandbox folder instead of your home folder.
+- `Sources/FastFinderCore`: file engine (reading folders, search, sizes, file operations). No UI.
+- `Sources/FastFinder`: the app. All commands are in `Actions.swift`.
+- `FF_HOME=/some/folder` runs the app on a test folder instead of your home.
 
-If you share your own build, give it your own bundle identifier in `scripts/build-app.sh`. `scripts/release.sh` turns it into a signed disk image, ready for others to download. The top of that script explains what it needs.
+If you distribute your own build, change the bundle identifier in `scripts/build-app.sh`. `scripts/release.sh` makes a signed disk image.
 
-## Licence
+## License
 
-[MIT](LICENSE): use it, change it and share it freely.
+[MIT](LICENSE)

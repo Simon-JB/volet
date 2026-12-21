@@ -66,32 +66,32 @@ struct Lesson {
     private static func keys(_ a: Action) -> [String] { a.shortcut.map(String.init) }
 
     static let all: [Lesson] = [
-        make("Two panes, side by side", "Each pane shows a folder of its own. The blue line on top marks the one that listens to your keys. Keep the other in view to compare, to copy to, or to go further in.",
-             [Way(title: "Switch pane", keys: ["⇥"], or: [], mouse: .click, how: "Click in the other one"),
-              Way(title: "Choose an item", keys: ["↓"], or: ["↑"], mouse: .click, how: "Click it")],
+        make("Multiple panes", "The blue line marks the active one.",
+             [Way(title: "Switch pane", keys: ["⇥"], or: [], mouse: .click, how: "Click the other pane"),
+              Way(title: "Select an item", keys: ["↓"], or: ["↑"], mouse: .click, how: "Click it")],
              State(panes: [Pane(id: 0, tabs: [["Home"]]), Pane(id: 1, tabs: [["Pictures"]])])) { s in
                  s.down(1); s.down(1); s.focus(0, 1); s.down(1); s.down(1); s.focus(0, 0)
              },
-        make("Open a folder right here", "The pane goes into the folder, and the other one stays where it is. One folder at a time, with a key to go in and a key to come back up.",
-             [Way(title: "Open in this pane", keys: ["↩"], or: ["→"], mouse: .double, how: "Double-click it"),
-              Way(title: "Go back up one level", keys: ["⌫"], or: ["←"], mouse: .click, how: "Click a folder in the path")],
+        make("Open a folder", "It opens in the same pane.",
+             [Way(title: "Open", keys: ["↩"], or: ["→"], mouse: .double, how: "Double-click it"),
+              Way(title: "Go up one level", keys: ["⌫"], or: ["←"], mouse: .click, how: "Click the path")],
              State(panes: [Pane(id: 0, tabs: [["Home"]], cursor: 2), Pane(id: 1, tabs: [["Pictures"]])])) { s in
                  s.enter(0, cursor: 1); s.enter(0); s.up(1); s.up(1)
              },
-        make("Or open it in the next pane", "You still see where you came from. Press \(Action.openNextPane.shortcut) again to dive deeper: Volet adds a pane each time one is needed.",
-             [Way(title: "Open in the next pane", keys: keys(.openNextPane), or: [], mouse: .double, how: "Hold ⌘ and double-click it"),
-              Way(title: "Go back up one level", keys: ["⌫"], or: ["←"], mouse: .click, how: "Click a folder in the path"),
-              Way(title: "Return to the previous pane", keys: keys(.previousPane), or: [], mouse: .click, how: "Click in it"),
-              Way(title: "Close a pane", keys: keys(.closePane), or: [], mouse: .click, how: "Click its ×")],
+        make("Open in the next pane", "Press \(Action.openNextPane.shortcut) again to go deeper. Volet adds panes as needed.",
+             [Way(title: "Open in next pane", keys: keys(.openNextPane), or: [], mouse: .double, how: "⌘ double-click"),
+              Way(title: "Go up one level", keys: ["⌫"], or: ["←"], mouse: .click, how: "Click the path"),
+              Way(title: "Close pane", keys: keys(.closePane), or: [], mouse: .click, how: "Click ×"),
+              Way(title: "Previous pane", keys: keys(.previousPane), or: [], mouse: .click, how: "Click it")],
              State(panes: [Pane(id: 0, tabs: [["Home"]], cursor: 2), Pane(id: 1, tabs: [["Pictures"]])])) { s in
                  s.next(0, cursor: 1); s.next(0); s.next(0); s.up(1)
-                 s.then(3) { $0.panes.removeLast(); $0.active = 2 }
-                 s.focus(2, 1)
+                 s.then(2) { $0.panes.removeLast(); $0.active = 2 }
+                 s.focus(3, 1)
              },
-        make("Copy and move across", "Put where it is on one side and where it goes on the other. Files then cross in two key presses. A plain drag moves on the same disk, and copies to another disk or a server.",
-             [Way(title: "Copy to the other pane", keys: keys(.copyTo) + ["↩"], or: [], mouse: .drag, how: "Hold ⌥ and drag it across"),
-              Way(title: "Move to the other pane", keys: keys(.moveTo) + ["↩"], or: [], mouse: .drag, how: "Drag it across"),
-              Way(title: "Undo either", keys: ["⌘", "Z"], or: [], mouse: .click, how: "Click “undo” in the message")],
+        make("Copy and move", "Files go to the other pane. Dragging to another disk or a server copies them.",
+             [Way(title: "Copy", keys: keys(.copyTo) + ["↩"], or: [], mouse: .drag, how: "⌥ drag"),
+              Way(title: "Move", keys: keys(.moveTo) + ["↩"], or: [], mouse: .drag, how: "Drag"),
+              Way(title: "Undo", keys: ["⌘", "Z"], or: [], mouse: .click, how: "Click “undo”")],
              State(panes: [Pane(id: 0, tabs: [["Home", "Pictures"]], cursor: 2), Pane(id: 1, tabs: [["Home", "Album"]])])) { s in
                  s.send(0, moves: false)
                  s.then(-1) { $0.panes[0].cursor = 3 }
@@ -99,11 +99,11 @@ struct Lesson {
                  let before = s.beats[1].after
                  s.then(2, Flight(name: "Sunset.jpg", from: 1, to: 0)) { $0 = before }
              },
-        make("Tabs, for folders you come back to", "Every pane has tabs of its own, so each side can keep several folders at hand.",
-             [Way(title: "Open the folder in a new tab", keys: keys(.openInTab), or: [], mouse: .right, how: "Right-click, Open in New Tab"),
-              Way(title: "New tab on this folder", keys: keys(.newTab), or: [], mouse: .click, how: "Click +"),
+        make("Tabs", "Each pane has its own.",
+             [Way(title: "Open in new tab", keys: keys(.openInTab), or: [], mouse: .right, how: "Right-click › Open in New Tab"),
+              Way(title: "New tab", keys: keys(.newTab), or: [], mouse: .click, how: "Click +"),
               Way(title: "Next tab", keys: keys(.nextTab), or: [], mouse: .click, how: "Click it"),
-              Way(title: "Close the tab", keys: keys(.closeTab), or: [], mouse: .click, how: "Click its ×")],
+              Way(title: "Close tab", keys: keys(.closeTab), or: [], mouse: .click, how: "Click ×")],
              State(panes: [Pane(id: 0, tabs: [["Home"]], cursor: 2), Pane(id: 1, tabs: [["Pictures"]])])) { s in
                  s.then(0) { $0.panes[0].tabs.append(["Home", "Projects"]); $0.panes[0].tab = 1; $0.panes[0].cursor = 0 }
                  s.then(2) { $0.panes[0].tab = 0; $0.panes[0].cursor = 2 }
@@ -125,7 +125,7 @@ final class LessonView: DrawnView {
     private let folder = NSWorkspace.shared.icon(for: .folder)
     private static let lead = 0.9, beat = 1.9, rest = 1.0, fade = 0.35
 
-    static func height(_ i: Int) -> CGFloat { 96 + 200 + 14 + CGFloat(Lesson.all[i].ways.count) * row + 8 + bar }
+    static func height(_ i: Int) -> CGFloat { 80 + 200 + 14 + CGFloat(Lesson.all[i].ways.count) * row + 8 + bar }
 
     func play(_ i: Int) {
         index = i
@@ -156,7 +156,7 @@ final class LessonView: DrawnView {
         let i = Int(((t - Self.lead) / Self.beat).rounded(.down)), local = t - Self.lead - Double(i) * Self.beat
         let playing = t >= Self.lead && i < n
         let waysTop = b.height - Self.bar - 8 - CGFloat(l.ways.count) * Self.row
-        let stage = NSRect(x: 24, y: 96, width: b.width - 48, height: max(60, waysTop - 14 - 96))
+        let stage = NSRect(x: 24, y: 80, width: b.width - 48, height: max(60, waysTop - 14 - 80))
         let from = playing ? (i == 0 ? l.start : l.beats[i - 1].after) : t < Self.lead ? l.start : l.beats[n - 1].after
         let to = playing ? l.beats[i].after : from
         let flight = playing ? l.beats[i].flight : nil

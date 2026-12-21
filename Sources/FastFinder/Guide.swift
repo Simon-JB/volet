@@ -9,10 +9,10 @@ enum Practice {
 
     private static let texts = [
         "Start here/Shopping list.txt": "Eggs\nFlour\nMilk\nBlueberries\n",
-        "Start here/Read me.txt": "These files are only here for practice.\nCopy, rename or delete them: yours are not touched.\nThe folder goes away when the tour ends.\n",
+        "Start here/Read me.txt": "Sample files for the tour. They are removed when it ends.\n",
         "Start here/Budget.csv": "Month,Spent\nJune,420\nJuly,510\nAugust,380\n",
         "Start here/Recipes/Pancakes.txt": "Mix the flour, eggs and milk. Rest for half an hour. Cook until golden.\n",
-        "Start here/Recipes/Soup.txt": "Whatever is in the fridge, and a little patience.\n",
+        "Start here/Recipes/Soup.txt": "Leeks, potatoes and stock. Simmer for 30 minutes, then blend.\n",
     ]
     /// Fixed colors: the same files in light and dark, so that the clean-up knows them again.
     private static func files() -> [String: Data] {
@@ -73,22 +73,22 @@ final class GuideView: NSView {
     struct Step { let title: String, tasks: [Task] }
 
     static var steps: [Step] {
-        [Step(title: "Your turn: move around", tasks: [
+        [Step(title: "Your turn", tasks: [
             Task(title: "Open a folder", keys: ["↩"], or: ["→"], mouse: .double, how: "Double-click it", goal: .enter),
-            Task(title: "Go back up", keys: ["←"], or: ["⌫"], mouse: .click, how: "Click a folder in the path", goal: .leave)]),
-         Step(title: "Find things", tasks: [
-            Task(title: "Narrow this list", keys: ["b", "u", "d"], or: [], mouse: nil, how: "Just type. esc clears it", goal: .filter),
+            Task(title: "Go up one level", keys: ["←"], or: ["⌫"], mouse: .click, how: "Click the path", goal: .leave)]),
+         Step(title: "Find files", tasks: [
+            Task(title: "Filter this folder", keys: ["b", "u", "d"], or: [], mouse: nil, how: "Just type, esc to clear", goal: .filter),
             Task(title: "Search everything", keys: keys(.actions), or: [], mouse: .click, how: "Click the search field", goal: .search)]),
-         Step(title: "Use the panes", tasks: [
-            Task(title: "Open in the next pane", keys: keys(.openNextPane), or: [], mouse: .double, how: "Hold ⌘ and double-click a folder", goal: .nextDoor),
-            Task(title: "Switch pane", keys: ["⇥"], or: [], mouse: .click, how: "Click in the other one", goal: .pane),
-            Task(title: "Look inside a file", keys: ["Space"], or: [], mouse: .right, how: "Right-click, Quick Look", goal: .look)]),
-         Step(title: "Copy, and change your mind", tasks: [
-            Task(title: "Copy to the other pane", keys: keys(.copyTo) + ["↩"], or: [], mouse: .drag, how: "Hold ⌥ and drag it across", goal: .copy),
-            Task(title: "Undo", keys: ["⌘", "Z"], or: [], mouse: .click, how: "Click “undo” in the message", goal: .undo)]),
-         Step(title: "You’re ready", tasks: [
-            Task(title: "See every shortcut", keys: ["?"], or: [], mouse: .click, how: "Help menu"),
-            Task(title: "Do anything by name", keys: keys(.actions), or: [], mouse: .right, how: "Right-click anything")])]
+         Step(title: "Panes", tasks: [
+            Task(title: "Open in next pane", keys: keys(.openNextPane), or: [], mouse: .double, how: "⌘ double-click", goal: .nextDoor),
+            Task(title: "Switch pane", keys: ["⇥"], or: [], mouse: .click, how: "Click the other pane", goal: .pane),
+            Task(title: "Preview a file", keys: ["Space"], or: [], mouse: .right, how: "Right-click › Quick Look", goal: .look)]),
+         Step(title: "Copy and undo", tasks: [
+            Task(title: "Copy to other pane", keys: keys(.copyTo) + ["↩"], or: [], mouse: .drag, how: "⌥ drag", goal: .copy),
+            Task(title: "Undo", keys: ["⌘", "Z"], or: [], mouse: .click, how: "Click “undo”", goal: .undo)]),
+         Step(title: "Good to know", tasks: [
+            Task(title: "All shortcuts", keys: ["?"], or: [], mouse: .click, how: "Help menu"),
+            Task(title: "Search actions", keys: keys(.actions), or: [], mouse: .right, how: "Right-click an item")])]
     }
     /// One cap for each key: ⇧⌘C is three.
     private static func keys(_ a: Action) -> [String] { a.shortcut.map(String.init) }
@@ -109,7 +109,7 @@ final class GuideView: NSView {
     private var done: Set<Int> = [], next: DispatchWorkItem?
     private let page = LessonView(), card = DrawnView(), welcome = NSView(), permissions = PermissionList(network: false)
     private let forward = NSButton(title: "Next", target: nil, action: nil), back = NSButton(title: "Back", target: nil, action: nil), end = NSButton(title: "End Tour", target: nil, action: nil)
-    private let go = NSButton(title: "Continue", target: nil, action: nil), skip = NSButton(title: "Skip the Tour", target: nil, action: nil)
+    private let go = NSButton(title: "Continue", target: nil, action: nil), skip = NSButton(title: "Skip Tour", target: nil, action: nil)
     private let hint = NSTextField(labelWithString: "")
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isCover }
@@ -145,7 +145,7 @@ final class GuideView: NSView {
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        let title = NSTextField(labelWithString: "Welcome to Volet"), text = NSTextField(wrappingLabelWithString: "Your files, at the speed of your keyboard. The mouse works too.\nFirst, macOS needs to know what Volet may see.")
+        let title = NSTextField(labelWithString: "Welcome to Volet"), text = NSTextField(wrappingLabelWithString: "Choose what Volet can open.")
         title.font = .systemFont(ofSize: 22, weight: .bold)
         text.font = .systemFont(ofSize: 13)
         text.textColor = Theme.dim
@@ -178,7 +178,7 @@ final class GuideView: NSView {
     var allowed: Bool { permissions.allowed }
     private func permissionsChanged() {
         go.title = permissions.needsReopen ? "Reopen Volet" : "Continue"
-        hint.stringValue = permissions.needsReopen ? "Volet comes back right here." : permissions.allowed ? "All set." : "Turn on Volet under Full Disk Access, or allow the three folders. Settings (⌘,) has these too."
+        hint.stringValue = permissions.needsReopen ? "Full Disk Access is on. Reopen Volet to use it." : "You can change this later in Settings."
     }
 
     func show(_ step: Int) {
@@ -197,7 +197,7 @@ final class GuideView: NSView {
         forward.isHidden = isWelcome
         back.isHidden = at <= 1
         end.isHidden = isWelcome || at == Self.last
-        forward.title = at == Self.last ? "Start Using Volet" : at == Self.lessons ? "Try It Yourself" : lesson != nil ? "Next" : "Skip"
+        forward.title = at == Self.last ? "Done" : at == Self.lessons ? "Try It" : lesson != nil ? "Next" : "Skip"
         needsLayout = true
         needsDisplay = true
         card.needsDisplay = true
@@ -331,7 +331,7 @@ final class GuideView: NSView {
         }
         Theme.border.setFill(); NSRect(x: 0, y: b.height - 48, width: b.width, height: 1).fill()
         let from = end.isHidden ? 20 : end.frame.maxX + 14, to = (back.isHidden ? forward : back).frame.minX - 10
-        drawText(last ? "This tour stays in the Help menu." : isAway ? "Careful: these are your own files." : "These are practice files. Yours are not touched.", in: NSRect(x: from, y: b.height - 47, width: to - from, height: 47), font: Theme.small, color: isAway && !last ? Theme.mark : Theme.dim)
+        drawText(last ? "Replay this tour from the Help menu." : isAway ? "These are your own files." : "These are sample files.", in: NSRect(x: from, y: b.height - 47, width: to - from, height: 47), font: Theme.small, color: isAway && !last ? Theme.mark : Theme.dim)
     }
 
     /// Gives back where the key ends.

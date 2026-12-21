@@ -89,17 +89,18 @@ final class PermissionList: NSStackView {
             }
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: word)?.withSymbolConfiguration(.init(pointSize: 17, weight: .regular))
             icon.contentTintColor = color
-            note.stringValue = status == .reopen ? "Allowed. Quit and reopen Volet to use it everywhere." : detail
+            note.stringValue = status == .reopen ? "Allowed. Reopen Volet to finish." : detail
+            note.isHidden = note.stringValue.isEmpty
             button.isHidden = status != .denied && status != .notAsked
             button.title = status == .denied ? "Open Settings…" : "Allow…"
             button.setAccessibilityLabel("\(button.title) \(name)")
         }
     }
 
-    private let disk = Row("Full Disk Access", "Opens the Trash and every folder without asking each time, and includes your Library in folder sizes.", page: "Privacy_AllFiles")
-    private let network = Row("Local Network", "Finds and opens servers and network drives near you.", page: "Privacy_LocalNetwork")
+    private let disk = Row("Full Disk Access", "All folders and the Trash, without asking again.", page: "Privacy_AllFiles")
+    private let network = Row("Local Network", "Servers and network drives.", page: "Privacy_LocalNetwork")
     private let folders: [(path: String, row: Row)] = ["Desktop", "Documents", "Downloads"].map { ($0, "Privacy_FilesAndFolders") }.map { name, page in
-        (Paths.join(Store.home, name), Row(name, "Shows and organizes the files in this folder.", page: page))
+        (Paths.join(Store.home, name), Row(name, "", page: page))
     }
     private let withNetwork: Bool
     private var browser: NWBrowser?, timer: Timer?, waiting: Set<String> = []
@@ -197,7 +198,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         window.delegate = self
         let title = NSTextField(labelWithString: "Permissions")
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        let note = NSTextField(wrappingLabelWithString: "macOS decides what each app may see. Full Disk Access covers all folders at once.")
+        let note = NSTextField(wrappingLabelWithString: "Full Disk Access covers all the folders below.")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
         note.isSelectable = false

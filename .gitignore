@@ -1,0 +1,16 @@
+.build/
+build/
+.DS_Store
+
+# Private: results of tests on real files, and the AI feature that was removed.
+ai-test/
+removed-organize-with-ai.zip
+
+# Signing keys and certificates.
+*.p8
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+.env

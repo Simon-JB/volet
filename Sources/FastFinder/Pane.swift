@@ -587,7 +587,7 @@ final class PaneView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSText
     /// Has missing sizes worked out, once the folder has been on screen for a moment.
     func fillSizes() {
         filling?.cancel()
-        guard archive == nil, Servers.shared.mount(of: path) == nil, !FolderSizes.shared.filling.contains(path) else { return }
+        guard !Access.isHeld, archive == nil, Servers.shared.mount(of: path) == nil, !FolderSizes.shared.filling.contains(path) else { return }
         let without = FolderSizes.shared.without[path] ?? [], names = unmeasured.filter { !without.contains($0) }, dir = path
         guard !names.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -696,6 +696,15 @@ final class PaneView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSText
         needsLayout = true
         load()
         delegate?.paneChanged(self)
+    }
+    /// Shows other tabs, and gives back those that were there.
+    @discardableResult func replaceTabs(_ t: [Tab], active i: Int) -> (tabs: [Tab], active: Int) {
+        rememberCursor()
+        endRename()
+        let old = (tabs, activeTab)
+        set(t, active: min(max(i, 0), t.count - 1))
+        switchTo(activeTab)
+        return old
     }
     /// Exchanges all tabs with another pane.
     func swapContents(with other: PaneView) {

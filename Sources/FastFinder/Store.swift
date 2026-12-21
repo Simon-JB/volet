@@ -42,6 +42,8 @@ struct SavedState: Codable {
     var askedAccess: [String]?
     /// Shortcut tips already given, so each comes once.
     var tips: [String]?
+    /// How far the first launch's guide got: nil once it's over, or for those who knew the app before it.
+    var guide: Int?
 }
 
 /// Everything remembered between launches.
@@ -66,7 +68,12 @@ final class Store {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         folder = dir.path
         file = dir.appendingPathComponent("state.json")
+        let isNew = !FileManager.default.fileExists(atPath: file.path)
         state = (try? JSONDecoder().decode(SavedState.self, from: Data(contentsOf: file))) ?? SavedState()
+        #if !BENCH
+        if isNew { state.guide = 0 }
+        #endif
+        Access.isHeld = state.guide != nil
         if state.pins.isEmpty {
             state.pins = ([home] + ["Desktop", "Documents", "Downloads"].map { Paths.join(home, $0) } + (sandbox == nil ? ["/Applications", home + "/Library/Mobile Documents/com~apple~CloudDocs"] : []))
                 .filter { access($0, F_OK) == 0 }
@@ -89,7 +96,7 @@ final class Store {
 
     /// Rebuilds the folder index in the background, at most every few minutes.
     func refreshIndex(force: Bool = false) {
-        guard !indexing, force || -indexedAt.timeIntervalSinceNow > 300 else { return }
+        guard !Access.isHeld, !indexing, force || -indexedAt.timeIntervalSinceNow > 300 else { return }
         indexing = true
         indexQueue.async {
             self.index.rebuild()
@@ -122,7 +129,7 @@ final class Store {
     }
 
     func visited(_ path: String) {
-        if Trash.root(of: path) != nil { return }
+        if Trash.root(of: path) != nil || path.hasPrefix(folder + "/Practice") { return }
         if let m = Servers.shared.mount(of: path) { Servers.shared.used(m) }
         state.frecency.visit(path)
         index.add(path)
@@ -130,7 +137,7 @@ final class Store {
     }
 
     func picked(_ key: String) {
-        if key.hasPrefix("/"), Trash.root(of: key) != nil { return }
+        if key.hasPrefix("/"), Trash.root(of: key) != nil || key.hasPrefix(folder + "/Practice") { return }
         var p = state.picks ?? Frecency()
         p.visit(key)
         state.picks = p

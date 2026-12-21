@@ -65,7 +65,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         for i in 0..<max(2, store.state.panes.count) {
             let saved = store.state.panes.indices.contains(i) ? store.state.panes[i] : nil
             let tabs = (saved?.tabs ?? []).map { Servers.shared.mount(of: $0) != nil || Servers.shared.away($0) != nil || Archive.locate($0) != nil ? $0 : Paths.nearestExisting($0) }
-            let pane = PaneView(tabs: tabs.isEmpty ? [i == 0 ? Store.home : store.state.pins.last(where: { $0.hasSuffix("Downloads") }) ?? Store.home] : tabs, active: saved?.active ?? 0)
+            let pane = PaneView(tabs: tabs.isEmpty ? [i == 0 || Access.isHeld ? Store.home : store.state.pins.last(where: { $0.hasSuffix("Downloads") }) ?? Store.home] : tabs, active: saved?.active ?? 0)
             if let s = saved?.sorts { pane.sorts = s }
             if let c = saved?.column { pane.narrowColumn = c }
             pane.delegate = self
@@ -122,6 +122,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         active.isActive = true
         active.focus()
         paneChanged(active)
+        if let step = store.state.guide { showGuide(step) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.warmUp() }
     }
 
@@ -177,7 +178,11 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             }
         }
         let tw = min(toast.preferredWidth, b.width - 40)
-        let bottom = b.height - cl - ol - 38
+        if let guide {
+            let w = min(640, b.width - 24)
+            guide.frame = guide.isWelcome ? b : NSRect(x: ((b.width - w) / 2).rounded(), y: b.height - cl - ol - GuideView.height - 38, width: w, height: GuideView.height)
+        }
+        let bottom = b.height - cl - ol - 38 - (guide?.isWelcome == false ? GuideView.height + 10 : 0)
         let sw = min(selectionBar.preferredWidth, b.width - 24)
         selectionBar.frame = NSRect(x: ((b.width - sw) / 2).rounded(), y: bottom - 40, width: sw, height: 38)
         toast.frame = NSRect(x: ((b.width - tw) / 2).rounded(), y: bottom - 44 - (selectionBar.isHidden ? 0 : 46), width: tw, height: 38)
@@ -207,6 +212,134 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         toast.show(on ? "Folders on top" : "Folders and files sorted together", hint: "\(Action.foldersFirst.shortcut) switch", seconds: 2)
     }
     private lazy var settings = SettingsWindow()
+
+    // MARK: The guide
+
+    private(set) var guide: GuideView?
+    /// What the two panes showed before the tour borrowed them.
+    private var borrowed: [(pane: PaneView, tabs: [Tab], active: Int)] = []
+    private var tourTimer: Timer?, tourPane: PaneView?, wentIn: (pane: PaneView, from: String)?, wasSingle = false
+    /// Kept apart, so that undoing during the tour can't reach the user's own work.
+    private var ownUndo: (undo: [Done], redo: [Done]) = ([], [])
+
+    private func showGuide(_ step: Int) {
+        if guide != nil { endGuide() }
+        closeTool()
+        let g = GuideView()
+        guide = g
+        g.onMove = { [weak self] in self?.tourMoved(to: $0) }
+        g.onEnd = { [weak self] in self?.endGuide() }
+        g.onReopen = { [weak self] in self?.reopen() }
+        g.isBusy = { [weak self] in self?.palette.isOpen == true || self?.sheetIsOpen == true || QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
+        root.addSubview(g, positioned: .below, relativeTo: palette)
+        g.show(step)
+        root.needsLayout = true
+        if step > 0 { tourMoved(to: step) } else { window?.makeFirstResponder(g) }
+    }
+    private var sheetIsOpen: Bool { !sheet.isHidden }
+
+    private func tourMoved(to step: Int) {
+        guard let guide else { return }
+        if store.state.guide != nil { store.state.guide = step; store.save() }
+        if borrowed.isEmpty {
+            // Without permission, macOS is left alone until the tour is over.
+            if guide.allowed { releaseAccess() }
+            Practice.make()
+            wasSingle = store.state.singlePane
+            store.state.singlePane = false
+            closePreview()
+            ownUndo = (undoStack, redoStack)
+            undoStack = []; redoStack = []
+            let left = panes[0], right = panes[1]
+            borrowed = [left, right].map { ($0, $0.tabs, $0.activeTab) }
+            for (p, dir) in [(left, Practice.start), (right, Practice.side)] {
+                let old = p.replaceTabs([Tab(path: dir)], active: 0)
+                if let i = borrowed.firstIndex(where: { $0.pane === p }) { borrowed[i].tabs = old.tabs; borrowed[i].active = old.active }
+            }
+            left.focus()
+            // Before the window is up, the keyboard can't have moved there yet.
+            paneBecameActive(left)
+            tourTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.watchTour() }
+            warmUp()
+        }
+        // Each step starts on the practice files, wherever the last one led.
+        for (b, dir) in zip(borrowed, [Practice.start, Practice.side]) where panes.contains(b.pane) {
+            if b.pane.path != dir { b.pane.navigate(dir) } else if !b.pane.filter.isEmpty { b.pane.setFilter("") }
+        }
+        if !borrowed.contains(where: { $0.pane === active }) { borrowed[0].pane.focus() }
+        wentIn = nil
+        tourPane = active
+        root.needsLayout = true
+        refocus()
+    }
+    /// Most of what the tour asks for shows in the window itself, whichever way it was done.
+    private func watchTour() {
+        guard let guide, !guide.isWelcome, !borrowed.isEmpty else { return }
+        for (p, home) in zip(borrowed.map(\.pane), [Practice.start, Practice.side]) {
+            if p.path.hasPrefix(home + "/") {
+                guide.saw(.enter)
+                if wentIn == nil { wentIn = (p, p.path) }
+            } else if let w = wentIn, w.pane === p { wentIn = nil; guide.saw(.leave) }
+        }
+        guide.isAway = !Practice.holds(active.path)
+        if !active.filter.isEmpty { guide.saw(.filter) }
+        if palette.isOpen, everything != nil, palette.alphaValue > 0 { guide.saw(.search) }
+        if active !== tourPane { guide.saw(.pane) }
+        if preview != nil || QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible { guide.saw(.look) }
+    }
+    private func endGuide() {
+        guard let g = guide else { return }
+        g.stop()
+        guide = nil
+        tourTimer?.invalidate(); tourTimer = nil; tourPane = nil; wentIn = nil
+        let isFirst = store.state.guide != nil, back = borrowed
+        store.state.guide = nil
+        releaseAccess()
+        if !back.isEmpty {
+            closePreview()
+            if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().orderOut(nil) }
+            borrowed = []
+            store.state.singlePane = wasSingle
+            for b in back where panes.contains(b.pane) { b.pane.replaceTabs(b.tabs, active: b.active) }
+            // Any pane the user added meanwhile would be left on a folder that goes away.
+            for p in panes where p.tabs.contains(where: { Practice.holds($0.path) }) { p.replaceTabs([Tab(path: Store.home)], active: 0) }
+            undoStack = ownUndo.undo + undoStack.filter { !$0.steps.contains(where: Self.isPractice) }
+            redoStack = ownUndo.redo
+            ownUndo = ([], [])
+            clearPractice()
+        }
+        if isFirst, let p = store.state.pins.last(where: { $0.hasSuffix("Downloads") }) { panes[1].navigate(p) }
+        Motion.leave(g)
+        store.save()
+        root.needsLayout = true
+        if panes.indices.contains(0) { panes[0].focus() }
+    }
+    /// Once nothing is being copied there any more.
+    private func clearPractice() {
+        guard borrowed.isEmpty else { return }
+        if hasUnfinishedFiles { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.clearPractice() } } else { Practice.remove() }
+    }
+    private static func isPractice(_ s: UndoStep) -> Bool {
+        switch s {
+        case .moved(let from, let to): Practice.holds(from) || Practice.holds(to)
+        case .created(let p), .turned(let p, _), .trashed(let p, _): Practice.holds(p)
+        }
+    }
+    private func releaseAccess() {
+        guard Access.isHeld else { return }
+        Access.isHeld = false
+        panes.forEach { $0.reload() }
+        findOtherTrashes()
+        store.refreshIndex()
+    }
+    /// Full Disk Access only counts from the next launch.
+    private func reopen() {
+        store.saveNow()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; open \"$0\"", Bundle.main.bundlePath]
+        do { try p.run(); NSApp.terminate(nil) } catch { toast.show("Quit and reopen Volet to finish", error: true) }
+    }
 
     func columnsChanged() { savePanes(); panes.forEach { $0.redraw() } }
     func paneRedrawn(_ pane: PaneView) {
@@ -469,7 +602,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         }
     }
     /// Gives the keyboard back to whatever is in front.
-    private func refocus() { if let tool = focusedTool { window?.makeFirstResponder(tool) } else { active.focus() } }
+    private func refocus() { if let guide, guide.isWelcome { window?.makeFirstResponder(guide) } else if let tool = focusedTool { window?.makeFirstResponder(tool) } else { active.focus() } }
 
     func cyclePane(_ by: Int) {
         guard let tool else { panes[(activeIndex + by + panes.count) % panes.count].focus(); return }
@@ -522,6 +655,8 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private var tidy: [DispatchWorkItem] = []
 
     private func savePanes() {
+        // The practice files are not where anyone left off.
+        guard borrowed.isEmpty else { return }
         store.state.panes = panes.filter { !companions.contains($0) }.map { .init(tabs: $0.tabs.map(\.path), active: $0.activeTab, sorts: $0.sorts, column: $0.narrowColumn) }
         store.save()
     }
@@ -529,6 +664,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         // Taken elsewhere from a search or the command line while the tool hides it.
         if pane === active, pane === toolOrigin, pane.path != toolOriginPath, isCovered(pane) { closeTool(); return }
         tidyMemory()
+        watchTour()
         updateTabBars()
         savePanes()
         if !sidebar.isHidden { sidebar.reload() }
@@ -548,9 +684,10 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
 
     // MARK: Actions
 
-    var isTyping: Bool { focusedTool != nil || palette.isOpen || window?.firstResponder is NSText }
+    var isTyping: Bool { guide?.isWelcome == true || focusedTool != nil || palette.isOpen || window?.firstResponder is NSText }
 
     func isAvailable(_ a: Action) -> Bool {
+        if guide?.isWelcome == true { return false }
         if a == .cancel { return isBusy || Servers.shared.connecting != nil }
         if !applies(a) { return false }
         if a == .singlePane, tool != nil { return false }
@@ -565,6 +702,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     func applies(_ a: Action) -> Bool { a == .putBack || a == .deleteForGood ? trashRoot != nil : !a.isQuickAction || QuickAction.applies(a, targetKinds) }
 
     func perform(_ action: Action) {
+        if guide?.isWelcome == true { NSSound.beep(); return }
         if action == .singlePane, tool != nil { NSSound.beep(); return }
         if focusedTool != nil, action == .closePane || action == .closeTab { closeTool(); return }
         let pane = active
@@ -654,6 +792,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             root.needsLayout = true
         case .actions: openSearch(.all)
         case .shortcuts: palette.close(); sheet.show()
+        case .tour: showGuide(0)
         case .operations: operationsView.isHidden ? operationsView.open() : operationsView.close(); root.needsLayout = true; failuresSeen()
         case .makeDefault: toggleDefault()
         case .cancel:
@@ -849,7 +988,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     var canClosePane: Bool { panes.count > 2 && !store.state.singlePane || !companions.isEmpty }
     func showsFreeSpace(_ pane: PaneView) -> Bool { slots.last { ($0 as? PaneView)?.volume == pane.volume && $0.bounds.width > 280 } === pane }
     func freeSpaceMoved() { panes.forEach { $0.redrawStatus() } }
-    var acceptsDrops: Bool { !palette.isOpen && window?.attachedSheet == nil }
+    var acceptsDrops: Bool { guide?.isWelcome != true && !palette.isOpen && window?.attachedSheet == nil }
     func paneReceived(_ paths: [String], in dir: String, _ kind: TransferKind) { transfer(kind, paths, to: dir) }
     func paneTrashed(_ paths: [String]) { if !paths.isEmpty { trash(paths) } }
 
@@ -1512,6 +1651,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     }
     func record(_ label: String, _ r: OperationResult) {
         highlight(r.produced)
+        if r.undo.contains(where: { if case .created(let p) = $0 { Paths.parent(p) != active.path } else { false } }) { guide?.saw(.copy) }
         if !r.undo.isEmpty {
             undoStack.append(Done(label: label, steps: r.undo))
             if undoStack.count > 100 { undoStack.removeFirst() }
@@ -1729,6 +1869,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             let back = Done(label: item.label, steps: r.undo)
             if !r.undo.isEmpty { if redo { self.undoStack.append(back) } else { self.redoStack.append(back) } }
             for p in self.panes { if let hit = r.produced.first(where: { Paths.parent($0) == p.path }) { p.reload(select: Paths.name(hit)) } }
+            if !redo, !r.cancelled { self.guide?.saw(.undo) }
             self.toast.show(r.cancelled ? "Cancelled" : (redo ? "Redid: " : "Undid: ") + item.label, hint: redo ? "⌘Z undo" : "⇧⌘Z redo")
         }
     }
@@ -1819,6 +1960,10 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     /// Handles position-based shortcuts before the menus see them.
     func handle(_ e: NSEvent) -> Bool {
         guard e.window === window else { return false }
+        if let guide, !guide.isWelcome, !isTyping, e.modifierFlags.intersection([.command, .option, .control, .shift]) == .option, e.keyCode == 124 || e.keyCode == 123 {
+            guide.move(e.keyCode == 124 ? 1 : -1)
+            return true
+        }
         // Where “.” itself needs Shift, ⌘. and ⇧⌘. are the same key press.
         if e.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .shift], e.charactersIgnoringModifiers == "." {
             let a: Action = isBusy ? .cancel : .hidden
@@ -1838,5 +1983,5 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     func closePanels() { palette.close() }
     #endif
     func windowDidBecomeKey(_ notification: Notification) { store.refreshIndex(); refreshServers(olderThan: 4) }
-    func shutDown() { removeTool(); commandLine.stop(); store.saveNow() }
+    func shutDown() { if !borrowed.isEmpty { store.state.singlePane = wasSingle }; Practice.remove(); removeTool(); commandLine.stop(); store.saveNow() }
 }

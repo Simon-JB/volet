@@ -5,6 +5,8 @@ import FastFinderCore
 /// What macOS lets the app see. macOS has no way to ask "would I be allowed?", only to try, and a first
 /// try brings up its question. So a place is only tried once it's known to have been asked about.
 enum Access {
+    /// On during the welcome, so that macOS doesn't start asking before the app has said why.
+    static var isHeld = false
     static let network = "network"
     /// Whether everything could be read when the app opened. Folder sizes go by this until the next launch.
     static let atLaunch = fullDisk()
@@ -38,15 +40,17 @@ enum Access {
     }
 }
 
-/// Which permissions the app has, kept up to date while the window is open.
-final class SettingsWindow: NSWindowController, NSWindowDelegate {
+/// Which permissions the app has, with buttons for the missing ones. Kept up to date between `start` and `stop`.
+final class PermissionList: NSStackView {
     private enum Status { case checking, allowed, denied, notAsked, reopen }
 
     private final class Row: NSStackView {
         let icon = NSImageView(), note = NSTextField(wrappingLabelWithString: ""), button = NSButton(title: "", target: nil, action: nil)
         let name: String, detail: String, page: String
-        var onGrant: (() -> Void)?
-        var status = Status.checking { didSet { if status != oldValue { show() } } }
+        /// Before anything was asked, a refusal is only the starting point.
+        var isCalm = false { didSet { show() } }
+        var onGrant: (() -> Void)?, onStatus: (() -> Void)?
+        var status = Status.checking { didSet { if status != oldValue { show(); onStatus?() } } }
 
         init(_ name: String, _ detail: String, page: String) {
             self.name = name; self.detail = detail; self.page = page
@@ -78,6 +82,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             let (symbol, color, word): (String, NSColor, String) = switch status {
             case .checking: ("ellipsis.circle", .tertiaryLabelColor, "Checking")
             case .allowed: ("checkmark.circle.fill", .systemGreen, "Allowed")
+            case .denied where isCalm: ("circle.dashed", .secondaryLabelColor, "Not allowed yet")
             case .denied: ("exclamationmark.circle.fill", .systemOrange, "Not allowed")
             case .notAsked: ("questionmark.circle", .secondaryLabelColor, "Not asked yet")
             case .reopen: ("arrow.clockwise.circle.fill", .systemBlue, "Allowed, reopen the app")
@@ -96,38 +101,28 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let folders: [(path: String, row: Row)] = ["Desktop", "Documents", "Downloads"].map { ($0, "Privacy_FilesAndFolders") }.map { name, page in
         (Paths.join(Store.home, name), Row(name, "Shows and organizes the files in this folder.", page: page))
     }
+    private let withNetwork: Bool
     private var browser: NWBrowser?, timer: Timer?, waiting: Set<String> = []
+    var onChange: (() -> Void)?
+    /// Enough to show the user's own folders.
+    var allowed: Bool { disk.status == .allowed || disk.status == .reopen || folders.allSatisfy { $0.row.status == .allowed } }
+    var needsReopen: Bool { disk.status == .reopen }
 
-    init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = "Settings"
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-        window.delegate = self
-        let title = NSTextField(labelWithString: "Permissions")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        let note = NSTextField(wrappingLabelWithString: "macOS decides what each app may see. Full Disk Access covers all folders at once.")
-        note.font = .systemFont(ofSize: 11)
-        note.textColor = .secondaryLabelColor
-        note.isSelectable = false
-        note.preferredMaxLayoutWidth = 472
-        var views: [NSView] = [title, note]
-        for r in [disk] + folders.map(\.row) + [network] {
+    init(network withNetwork: Bool) {
+        self.withNetwork = withNetwork
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 11
+        for r in [disk] + folders.map(\.row) + (withNetwork ? [network] : []) {
             let line = NSBox()
             line.boxType = .separator
             line.widthAnchor.constraint(equalToConstant: 472).isActive = true
-            views += [line, r]
+            addArrangedSubview(line)
+            addArrangedSubview(r)
+            r.onStatus = { [weak self] in self?.onChange?() }
         }
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 11
-        stack.setCustomSpacing(4, after: title)
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
-        window.contentView = stack
-        window.setContentSize(stack.fittingSize)
-        window.center()
-
+        disk.isCalm = !withNetwork
         disk.onGrant = { [disk] in Access.openSettings(disk.page) }
         network.onGrant = { [weak self] in
             guard let self else { return }
@@ -141,16 +136,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show() {
+    func start() {
         check()
-        checkNetwork()
+        if withNetwork { checkNetwork() }
         timer?.invalidate()
         // Answers are given in System Settings, which doesn't tell the app.
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.check() }
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) {
+    func stop() {
         timer?.invalidate(); timer = nil
         browser?.cancel(); browser = nil
     }
@@ -191,4 +184,40 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         b.start(queue: .main)
         browser = b
     }
+}
+
+final class SettingsWindow: NSWindowController, NSWindowDelegate {
+    private let permissions = PermissionList(network: true)
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.title = "Settings"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        window.delegate = self
+        let title = NSTextField(labelWithString: "Permissions")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        let note = NSTextField(wrappingLabelWithString: "macOS decides what each app may see. Full Disk Access covers all folders at once.")
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        note.isSelectable = false
+        note.preferredMaxLayoutWidth = 472
+        let stack = NSStackView(views: [title, note, permissions])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 11
+        stack.setCustomSpacing(4, after: title)
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        window.contentView = stack
+        window.setContentSize(stack.fittingSize)
+        window.center()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show() {
+        permissions.start()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) { permissions.stop() }
 }

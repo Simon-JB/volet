@@ -14,7 +14,7 @@ enum Action: String, CaseIterable {
     case openInTab, newPane, newTab, closeTab, nextTab, previousTab, openNextPane, previousPane, closePane, switchPane, sendToOther, swapPanes, singlePane
     case sidebar, viewList, viewSmall, viewBig
     case sortName, sortModified, sortSize, sortKind, foldersFirst, hidden, refresh
-    case commandLine, operations, actions, shortcuts, settings, cancel, makeDefault
+    case commandLine, operations, actions, shortcuts, tour, settings, cancel, makeDefault
 
     struct Spec {
         let title: String, menu: String, key: String, mods: NSEvent.ModifierFlags, display: String?
@@ -101,6 +101,7 @@ enum Action: String, CaseIterable {
         case .operations: return s("File Operations", "View", "j")
         case .actions: return s("Go to, Find or Do…", "Go", "k")
         case .shortcuts: return s("Keyboard Shortcuts", "Help", show: "?")
+        case .tour: return s("Welcome Tour", "Help")
         case .makeDefault: return s("Use or Stop Using as Default File Manager", "File")
         case .cancel: return s("Cancel Latest File Operation", "File", ".")
         }

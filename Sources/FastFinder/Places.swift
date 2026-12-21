@@ -33,6 +33,7 @@ extension Browser {
         }
     }
     func findOtherTrashes() {
+        guard !Access.isHeld else { return }
         let drives = Servers.shared.drives
         DispatchQueue.global(qos: .utility).async {
             let found = Trash.others(volumes: drives)

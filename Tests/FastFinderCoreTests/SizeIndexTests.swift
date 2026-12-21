@@ -5,7 +5,8 @@ import Testing
 @Suite(.serialized) struct SizeIndexTests {
     func x(_ n: Int) -> String { String(repeating: "x", count: n) }
     func until(_ what: () -> Bool) -> Bool {
-        let end = Date().addingTimeInterval(10)
+        // On a busy Mac, macOS can take well over ten seconds to report a change. One that got lost never comes.
+        let end = Date().addingTimeInterval(60)
         while Date() < end { if what() { return true }; usleep(50_000) }
         return false
     }

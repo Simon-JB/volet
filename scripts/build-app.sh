@@ -7,7 +7,7 @@ swift build --build-system native -Xswiftc -module-cache-path -Xswiftc "$PWD/.bu
 app="build/Volet.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Replace the file rather than overwriting it, so a running copy keeps working.
-rm -f "$app/Contents/MacOS/"*
+rm -f "$app/Contents/MacOS/Volet"
 cp .build/$config/FastFinder "$app/Contents/MacOS/Volet"
 if [[ ! -f build/AppIcon.icns || scripts/icon.swift -nt build/AppIcon.icns ]]; then
   swift scripts/icon.swift build/AppIcon.iconset

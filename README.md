@@ -4,6 +4,8 @@ A two-pane file manager for macOS, made to be used from the keyboard.
 
 [Download](https://github.com/Simon-JB/volet/releases/latest). Requires macOS 14+ and Apple silicon.
 
+![Three panes, each one folder deeper](docs/images/panes.png)
+
 ## Features
 
 - Two or more panes side by side, with tabs.
@@ -18,6 +20,18 @@ A two-pane file manager for macOS, made to be used from the keyboard.
 - Network drives load in the background.
 - Can be set as the default file manager instead of Finder.
 - Native AppKit, no dependencies.
+
+**Search folders, files and commands with `⌘K`**
+
+![Search results for "pa": commands and files in one list](docs/images/search.png)
+
+**Picture grid next to a list**
+
+![Thumbnails in the left pane, Downloads in the right pane](docs/images/pictures.png)
+
+**Disk usage map**
+
+![Files drawn by size and coloured by kind](docs/images/map.png)
 
 ## Install
 

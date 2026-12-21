@@ -180,9 +180,9 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         let tw = min(toast.preferredWidth, b.width - 40)
         if let guide {
             let w = min(640, b.width - 24)
-            guide.frame = guide.isWelcome ? b : NSRect(x: ((b.width - w) / 2).rounded(), y: b.height - cl - ol - GuideView.height - 38, width: w, height: GuideView.height)
+            guide.frame = guide.isCover ? b : NSRect(x: ((b.width - w) / 2).rounded(), y: b.height - cl - ol - guide.height - 38, width: w, height: guide.height)
         }
-        let bottom = b.height - cl - ol - 38 - (guide?.isWelcome == false ? GuideView.height + 10 : 0)
+        let bottom = b.height - cl - ol - 38 - (guide.map { $0.isCover ? 0 : $0.height + 10 } ?? 0)
         let sw = min(selectionBar.preferredWidth, b.width - 24)
         selectionBar.frame = NSRect(x: ((b.width - sw) / 2).rounded(), y: bottom - 40, width: sw, height: 38)
         toast.frame = NSRect(x: ((b.width - tw) / 2).rounded(), y: bottom - 44 - (selectionBar.isHidden ? 0 : 46), width: tw, height: 38)
@@ -218,6 +218,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private(set) var guide: GuideView?
     /// What the two panes showed before the tour borrowed them.
     private var borrowed: [(pane: PaneView, tabs: [Tab], active: Int)] = []
+    private var ownPanes: [PaneView] = []
     private var tourTimer: Timer?, tourPane: PaneView?, wentIn: (pane: PaneView, from: String)?, wasSingle = false
     /// Kept apart, so that undoing during the tour can't reach the user's own work.
     private var ownUndo: (undo: [Done], redo: [Done]) = ([], [])
@@ -241,6 +242,8 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private func tourMoved(to step: Int) {
         guard let guide else { return }
         if store.state.guide != nil { store.state.guide = step; store.save() }
+        // The lessons only play in front.
+        if guide.isCover { root.needsLayout = true; refocus(); return }
         if borrowed.isEmpty {
             // Without permission, macOS is left alone until the tour is over.
             if guide.allowed { releaseAccess() }
@@ -251,6 +254,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             ownUndo = (undoStack, redoStack)
             undoStack = []; redoStack = []
             let left = panes[0], right = panes[1]
+            ownPanes = panes
             borrowed = [left, right].map { ($0, $0.tabs, $0.activeTab) }
             for (p, dir) in [(left, Practice.start), (right, Practice.side)] {
                 let old = p.replaceTabs([Tab(path: dir)], active: 0)
@@ -274,7 +278,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     }
     /// Most of what the tour asks for shows in the window itself, whichever way it was done.
     private func watchTour() {
-        guard let guide, !guide.isWelcome, !borrowed.isEmpty else { return }
+        guard let guide, !guide.isCover, !borrowed.isEmpty else { return }
         for (p, home) in zip(borrowed.map(\.pane), [Practice.start, Practice.side]) {
             if p.path.hasPrefix(home + "/") {
                 guide.saw(.enter)
@@ -284,7 +288,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         guide.isAway = !Practice.holds(active.path)
         if !active.filter.isEmpty { guide.saw(.filter) }
         if palette.isOpen, everything != nil, palette.alphaValue > 0 { guide.saw(.search) }
-        if active !== tourPane { guide.saw(.pane) }
+        if let tourPane, active !== tourPane { guide.saw(.pane) }
         if preview != nil || QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible { guide.saw(.look) }
     }
     private func endGuide() {
@@ -301,7 +305,9 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             borrowed = []
             store.state.singlePane = wasSingle
             for b in back where panes.contains(b.pane) { b.pane.replaceTabs(b.tabs, active: b.active) }
-            // Any pane the user added meanwhile would be left on a folder that goes away.
+            // Panes added on the way go too.
+            for p in panes where !ownPanes.contains(where: { $0 === p }) && panes.count > 2 { p.focus(); paneBecameActive(p); closePane() }
+            ownPanes = []
             for p in panes where p.tabs.contains(where: { Practice.holds($0.path) }) { p.replaceTabs([Tab(path: Store.home)], active: 0) }
             undoStack = ownUndo.undo + undoStack.filter { !$0.steps.contains(where: Self.isPractice) }
             redoStack = ownUndo.redo
@@ -472,6 +478,9 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private func openInNextPane() {
         guard let item = active.current, let path = active.currentPath else { NSSound.beep(); return }
         guard active.canEnter(item) else { showPreview(of: active); return }
+        // The keyboard goes along with the folder, which the tour doesn't count as switching panes.
+        tourPane = nil
+        defer { if guide != nil { tourPane = active; guide?.saw(.nextDoor) } }
         closePreview()
         if activeIndex + 1 == panes.count || isCovered(panes[activeIndex + 1]) {
             // Holding the key walks across existing panes but doesn't spawn a row of new ones.
@@ -602,7 +611,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         }
     }
     /// Gives the keyboard back to whatever is in front.
-    private func refocus() { if let guide, guide.isWelcome { window?.makeFirstResponder(guide) } else if let tool = focusedTool { window?.makeFirstResponder(tool) } else { active.focus() } }
+    private func refocus() { if let guide, guide.isCover { window?.makeFirstResponder(guide) } else if let tool = focusedTool { window?.makeFirstResponder(tool) } else { active.focus() } }
 
     func cyclePane(_ by: Int) {
         guard let tool else { panes[(activeIndex + by + panes.count) % panes.count].focus(); return }
@@ -684,10 +693,10 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
 
     // MARK: Actions
 
-    var isTyping: Bool { guide?.isWelcome == true || focusedTool != nil || palette.isOpen || window?.firstResponder is NSText }
+    var isTyping: Bool { guide?.isCover == true || focusedTool != nil || palette.isOpen || window?.firstResponder is NSText }
 
     func isAvailable(_ a: Action) -> Bool {
-        if guide?.isWelcome == true { return false }
+        if guide?.isCover == true { return false }
         if a == .cancel { return isBusy || Servers.shared.connecting != nil }
         if !applies(a) { return false }
         if a == .singlePane, tool != nil { return false }
@@ -702,7 +711,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     func applies(_ a: Action) -> Bool { a == .putBack || a == .deleteForGood ? trashRoot != nil : !a.isQuickAction || QuickAction.applies(a, targetKinds) }
 
     func perform(_ action: Action) {
-        if guide?.isWelcome == true { NSSound.beep(); return }
+        if guide?.isCover == true { NSSound.beep(); return }
         if action == .singlePane, tool != nil { NSSound.beep(); return }
         if focusedTool != nil, action == .closePane || action == .closeTab { closeTool(); return }
         let pane = active
@@ -988,7 +997,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     var canClosePane: Bool { panes.count > 2 && !store.state.singlePane || !companions.isEmpty }
     func showsFreeSpace(_ pane: PaneView) -> Bool { slots.last { ($0 as? PaneView)?.volume == pane.volume && $0.bounds.width > 280 } === pane }
     func freeSpaceMoved() { panes.forEach { $0.redrawStatus() } }
-    var acceptsDrops: Bool { guide?.isWelcome != true && !palette.isOpen && window?.attachedSheet == nil }
+    var acceptsDrops: Bool { guide?.isCover != true && !palette.isOpen && window?.attachedSheet == nil }
     func paneReceived(_ paths: [String], in dir: String, _ kind: TransferKind) { transfer(kind, paths, to: dir) }
     func paneTrashed(_ paths: [String]) { if !paths.isEmpty { trash(paths) } }
 
@@ -1960,7 +1969,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     /// Handles position-based shortcuts before the menus see them.
     func handle(_ e: NSEvent) -> Bool {
         guard e.window === window else { return false }
-        if let guide, !guide.isWelcome, !isTyping, e.modifierFlags.intersection([.command, .option, .control, .shift]) == .option, e.keyCode == 124 || e.keyCode == 123 {
+        if let guide, !guide.isCover, !isTyping, e.modifierFlags.intersection([.command, .option, .control, .shift]) == .option, e.keyCode == 124 || e.keyCode == 123 {
             guide.move(e.keyCode == 124 ? 1 : -1)
             return true
         }

@@ -64,7 +64,7 @@ enum Practice {
 /// The first launch: what the app needs to see, then a few things to try, each by key or by mouse.
 final class GuideView: NSView {
     enum Mouse { case click, double, right, drag }
-    enum Goal { case enter, leave, filter, search, pane, look, copy, undo }
+    enum Goal { case enter, leave, filter, search, pane, nextDoor, look, copy, undo }
     struct Task {
         let title: String, keys: [String], or: [String]
         var mouse: Mouse?, how = ""
@@ -73,13 +73,14 @@ final class GuideView: NSView {
     struct Step { let title: String, tasks: [Task] }
 
     static var steps: [Step] {
-        [Step(title: "Move around", tasks: [
+        [Step(title: "Your turn: move around", tasks: [
             Task(title: "Open a folder", keys: ["↩"], or: ["→"], mouse: .double, how: "Double-click it", goal: .enter),
             Task(title: "Go back up", keys: ["←"], or: ["⌫"], mouse: .click, how: "Click a folder in the path", goal: .leave)]),
          Step(title: "Find things", tasks: [
             Task(title: "Narrow this list", keys: ["b", "u", "d"], or: [], mouse: nil, how: "Just type. esc clears it", goal: .filter),
             Task(title: "Search everything", keys: keys(.actions), or: [], mouse: .click, how: "Click the search field", goal: .search)]),
-         Step(title: "Use both sides", tasks: [
+         Step(title: "Use the panes", tasks: [
+            Task(title: "Open in the next pane", keys: keys(.openNextPane), or: [], mouse: .double, how: "Hold ⌘ and double-click a folder", goal: .nextDoor),
             Task(title: "Switch pane", keys: ["⇥"], or: [], mouse: .click, how: "Click in the other one", goal: .pane),
             Task(title: "Look inside a file", keys: ["Space"], or: [], mouse: .right, how: "Right-click, Quick Look", goal: .look)]),
          Step(title: "Copy, and change your mind", tasks: [
@@ -92,28 +93,33 @@ final class GuideView: NSView {
     /// One cap for each key: ⇧⌘C is three.
     private static func keys(_ a: Action) -> [String] { a.shortcut.map(String.init) }
 
-    /// 0 is the welcome, then the steps.
+    /// 0 is the welcome, then the lessons, then the steps to try.
     private(set) var at = 0
     var isWelcome: Bool { at == 0 }
+    private static let lessons = Lesson.all.count, last = lessons + steps.count
+    private var lesson: Int? { at > 0 && at <= Self.lessons ? at - 1 : nil }
+    private var step: Step? { at > Self.lessons ? Self.steps[at - 1 - Self.lessons] : nil }
+    /// Whether it covers the window, rather than leaving it to be tried.
+    var isCover: Bool { step == nil }
     var onMove: ((Int) -> Void)?, onEnd: (() -> Void)?, onReopen: (() -> Void)?
     /// Whether something the user opened is still in front, so that the next step waits.
     var isBusy: (() -> Bool)?
     /// Someone left the practice files, so what they do is for real.
     var isAway = false { didSet { if isAway != oldValue { card.needsDisplay = true } } }
     private var done: Set<Int> = [], next: DispatchWorkItem?
-    private let card = DrawnView(), welcome = NSView(), permissions = PermissionList(network: false)
+    private let page = LessonView(), card = DrawnView(), welcome = NSView(), permissions = PermissionList(network: false)
     private let forward = NSButton(title: "Next", target: nil, action: nil), back = NSButton(title: "Back", target: nil, action: nil), end = NSButton(title: "End Tour", target: nil, action: nil)
     private let go = NSButton(title: "Continue", target: nil, action: nil), skip = NSButton(title: "Skip the Tour", target: nil, action: nil)
     private let hint = NSTextField(labelWithString: "")
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { isWelcome }
+    override var acceptsFirstResponder: Bool { isCover }
 
-    static let height: CGFloat = 176
+    var height: CGFloat { 92 + CGFloat(step?.tasks.count ?? 0) * 42 }
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        for v in [card, welcome] {
+        for v in [page, card, welcome] {
             v.wantsLayer = true
             v.layer?.cornerRadius = 14
             v.layer?.borderWidth = 1
@@ -125,6 +131,7 @@ final class GuideView: NSView {
         }
         card.onDraw = { [weak self] in self?.paint($0) }
         card.onClick = { _ in }
+        page.onClick = { _ in }
         for (b, action) in [(forward, #selector(goForward)), (back, #selector(goBack)), (end, #selector(finish)), (go, #selector(goForward)), (skip, #selector(finish))] {
             b.bezelStyle = .rounded
             b.target = self
@@ -132,9 +139,8 @@ final class GuideView: NSView {
             b.refusesFirstResponder = true
         }
         forward.toolTip = "⌥→"; back.toolTip = "⌥←"
-        [forward, back, end].forEach { $0.controlSize = .regular; card.addSubview($0) }
-        card.setAccessibilityElement(true)
-        card.setAccessibilityRole(.group)
+        [forward, back, end].forEach { $0.controlSize = .regular; addSubview($0) }
+        for v in [page, card] { v.setAccessibilityElement(true); v.setAccessibilityRole(.group) }
 
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
@@ -177,40 +183,50 @@ final class GuideView: NSView {
 
     func show(_ step: Int) {
         next?.cancel(); next = nil
-        at = max(0, min(Self.steps.count, step))
+        at = max(0, min(Self.last, step))
         done = []
         welcome.isHidden = !isWelcome
-        card.isHidden = isWelcome
-        if isWelcome { permissions.start() } else { permissions.stop() }
+        page.isHidden = lesson == nil
+        card.isHidden = isCover
+        // Looked at once in any case: the tour may start further on.
+        permissions.start()
+        if !isWelcome { permissions.stop() }
+        if let lesson { page.play(lesson) } else { page.stop() }
         go.keyEquivalent = isWelcome ? "\r" : ""
+        forward.keyEquivalent = lesson != nil ? "\r" : ""
+        forward.isHidden = isWelcome
         back.isHidden = at <= 1
-        end.isHidden = at == Self.steps.count
-        forward.title = at == Self.steps.count ? "Start Using Volet" : "Skip"
+        end.isHidden = isWelcome || at == Self.last
+        forward.title = at == Self.last ? "Start Using Volet" : at == Self.lessons ? "Try It Yourself" : lesson != nil ? "Next" : "Skip"
         needsLayout = true
         needsDisplay = true
         card.needsDisplay = true
         describe()
     }
     /// Stops asking macOS about permissions.
-    func stop() { permissions.stop(); next?.cancel() }
+    func stop() { permissions.stop(); page.stop(); next?.cancel() }
 
     private func describe() {
-        guard at > 0 else { return }
-        let s = Self.steps[at - 1]
-        let text = "Tour, step \(at) of \(Self.steps.count): \(s.title). " + s.tasks.enumerated().map { i, t in "\(t.title): \(t.keys.joined(separator: " ")), or \(t.how)\(done.contains(i) ? ", done" : "")" }.joined(separator: ". ")
+        if let lesson {
+            let text = Lesson.all[lesson].spoken
+            page.setAccessibilityLabel(text)
+            NSAccessibility.post(element: page, notification: .announcementRequested, userInfo: [.announcement: text])
+        }
+        guard let s = step else { return }
+        let text = "Tour, step \(at - Self.lessons) of \(Self.steps.count): \(s.title). " + s.tasks.enumerated().map { i, t in "\(t.title): \(t.keys.joined(separator: " ")), or \(t.how)\(done.contains(i) ? ", done" : "")" }.joined(separator: ". ")
         card.setAccessibilityLabel(text)
         NSAccessibility.post(element: card, notification: .announcementRequested, userInfo: [.announcement: text])
     }
 
     /// Ticks off what was just done, in whatever way.
     func saw(_ goal: Goal) {
-        guard at > 0, let i = Self.steps[at - 1].tasks.firstIndex(where: { $0.goal == goal }), !done.contains(i) else { return }
+        guard let step, let i = step.tasks.firstIndex(where: { $0.goal == goal }), !done.contains(i) else { return }
         // Going up only counts after going in.
         if goal == .leave, !done.contains(0) { return }
         done.insert(i)
         card.needsDisplay = true
         describe()
-        guard done.count == Self.steps[at - 1].tasks.count else { return }
+        guard done.count == step.tasks.count else { return }
         forward.title = "Next"
         needsLayout = true
         advanceSoon()
@@ -226,7 +242,7 @@ final class GuideView: NSView {
 
     func move(_ by: Int) {
         guard !isWelcome else { return }
-        if at + by > Self.steps.count { onEnd?(); return }
+        if at + by > Self.last { onEnd?(); return }
         guard at + by >= 1 else { NSSound.beep(); return }
         show(at + by)
         onMove?(at)
@@ -246,14 +262,19 @@ final class GuideView: NSView {
             let s = welcome.fittingSize
             welcome.frame = NSRect(x: ((bounds.width - s.width) / 2).rounded(), y: max(8, ((bounds.height - s.height) / 2).rounded()), width: s.width, height: s.height)
         } else {
-            card.frame = bounds
-            var x = bounds.width - 18
+            var f = bounds
+            if let lesson {
+                let w = min(680, bounds.width - 24), h = min(LessonView.height(lesson), bounds.height - 16)
+                f = NSRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - h) / 2).rounded(), width: w, height: h)
+            }
+            (lesson == nil ? card : page).frame = f
+            var x = f.maxX - 18
             for b in [forward, back, end] where !b.isHidden {
                 let w = max(74, b.fittingSize.width)
-                if b === end { b.frame = NSRect(x: 16, y: bounds.height - 40, width: w, height: 26) } else { x -= w; b.frame = NSRect(x: x, y: bounds.height - 40, width: w, height: 26); x -= 8 }
+                if b === end { b.frame = NSRect(x: f.minX + 16, y: f.maxY - 37, width: w, height: 26) } else { x -= w; b.frame = NSRect(x: x, y: f.maxY - 37, width: w, height: 26); x -= 8 }
             }
         }
-        for v in [card, welcome] { v.layer?.backgroundColor = cg(Theme.panel); v.layer?.borderColor = cg(Theme.border) }
+        for v in [page, card, welcome] { v.layer?.backgroundColor = cg(Theme.panel); v.layer?.borderColor = cg(Theme.border) }
     }
     private func cg(_ c: NSColor) -> CGColor {
         var out = c.cgColor
@@ -262,22 +283,29 @@ final class GuideView: NSView {
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsLayout = true; needsDisplay = true; card.needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
-        guard isWelcome else { return }
+        guard isCover else { return }
         NSColor.black.withAlphaComponent(0.25).setFill(); bounds.fill()
     }
-    /// The welcome covers everything; a step only takes the room of its card.
+    /// The welcome and the lessons cover everything; a step only takes the room of its card.
     override func mouseDown(with event: NSEvent) {}
-    override func keyDown(with e: NSEvent) { if isWelcome, e.keyCode == 36 || e.keyCode == 76 { goForward() } else { NSSound.beep() } }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) ?? (isWelcome && frame.contains(point) ? self : nil) }
+    override func keyDown(with e: NSEvent) {
+        switch e.keyCode {
+        case 36, 76: goForward()
+        case 49, 124 where lesson != nil: goForward()
+        case 51, 123 where at > 1: goBack()
+        default: NSSound.beep()
+        }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) ?? (isCover && frame.contains(point) ? self : nil) }
 
     // MARK: Drawing a step
 
     private func paint(_ b: NSRect) {
-        guard at > 0 else { return }
-        let step = Self.steps[at - 1], last = at == Self.steps.count
+        guard let step else { return }
+        let last = at == Self.last, here = at - Self.lessons
         drawText(step.title, in: NSRect(x: 20, y: 12, width: b.width - 160, height: 24), font: .systemFont(ofSize: 15, weight: .bold), color: Theme.text)
         for i in 0..<Self.steps.count {
-            (i == at - 1 ? Theme.cursor : i < at - 1 ? Theme.done : Theme.border).setFill()
+            (i == here - 1 ? Theme.cursor : i < here - 1 ? Theme.done : Theme.border).setFill()
             NSBezierPath(ovalIn: NSRect(x: b.width - 26 - CGFloat(Self.steps.count - 1 - i) * 14, y: 20, width: 7, height: 7)).fill()
         }
         // The columns shrink together in a narrow window.
@@ -291,14 +319,14 @@ final class GuideView: NSView {
             }
             drawText(t.title, in: NSRect(x: 48, y: r.minY, width: keysAt - 54, height: r.height), font: Theme.nameBold, color: ticked ? Theme.dim : Theme.text)
             var x = keysAt
-            for key in t.keys { x = drawKey(key, x, r.midY) + 4 }
+            for key in t.keys { x = Self.drawKey(key, x, r.midY) + 4 }
             if !t.or.isEmpty {
                 drawText("or", in: NSRect(x: x + 2, y: r.minY, width: 18, height: r.height), font: Theme.small, color: Theme.faint)
                 x += 22
-                for key in t.or { x = drawKey(key, x, r.midY) + 4 }
+                for key in t.or { x = Self.drawKey(key, x, r.midY) + 4 }
             }
             var textAt = mouseAt
-            if let m = t.mouse { drawMouse(m, in: NSRect(x: mouseAt, y: r.midY - 14, width: 32, height: 28)); textAt += 44 }
+            if let m = t.mouse { Self.drawMouse(m, in: NSRect(x: mouseAt, y: r.midY - 14, width: 32, height: 28)); textAt += 44 }
             drawText(t.how, in: NSRect(x: textAt, y: r.minY, width: b.width - textAt - 14, height: r.height), font: Theme.name, color: Theme.dim)
         }
         Theme.border.setFill(); NSRect(x: 0, y: b.height - 48, width: b.width, height: 1).fill()
@@ -307,18 +335,18 @@ final class GuideView: NSView {
     }
 
     /// Gives back where the key ends.
-    private func drawKey(_ s: String, _ x: CGFloat, _ midY: CGFloat) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 13, weight: .medium), w = max(26, textWidth(s, font) + 14), r = NSRect(x: x, y: midY - 13, width: w, height: 25)
+    static func drawKey(_ s: String, _ x: CGFloat, _ midY: CGFloat, press: CGFloat = 0) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium), w = max(26, textWidth(s, font) + 14), r = NSRect(x: x, y: midY - 13 + press * 2, width: w, height: 25)
         // A darker edge below, as on a real key.
-        Theme.border.setFill(); NSBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 2), xRadius: 6, yRadius: 6).fill()
-        Theme.key.setFill(); NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        Theme.border.setFill(); NSBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 2 - press * 2), xRadius: 6, yRadius: 6).fill()
+        (press > 0 ? Theme.cursor : Theme.key).setFill(); NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
         Theme.border.setStroke(); NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 5.5, yRadius: 5.5).stroke()
-        drawText(s, in: r, font: font, color: Theme.text, align: .center)
+        drawText(s, in: r, font: font, color: press > 0 ? .white : Theme.text, align: .center)
         return r.maxX
     }
 
     /// A mouse with the button to use filled in.
-    private func drawMouse(_ m: Mouse, in r: NSRect) {
+    static func drawMouse(_ m: Mouse, in r: NSRect) {
         let body = NSRect(x: r.minX + 1, y: r.minY + 1, width: 19, height: 26), shape = NSBezierPath(roundedRect: body, xRadius: 9.5, yRadius: 9.5)
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()

@@ -9,7 +9,7 @@ If there is no download there yet, build it from the source as below.
 
 - Needs macOS 14 or later, and a Mac with Apple silicon (M1 or newer).
 - The first launch asks for the permissions Volet needs: Full Disk Access to see everything, or just Desktop, Documents and Downloads.
-- A short tour follows, on sample files in a practice folder that goes away at the end. Each thing to try can be done by key or by mouse. Help › Welcome Tour shows it again.
+- A short tour follows. Five animated pages show how panes, copying across and tabs work. Then it is your turn, by key or by mouse, on sample files in a practice folder that goes away at the end. Help › Welcome Tour shows it again.
 - Volet does not update itself: new versions appear on the same page.
 
 ## Build from source

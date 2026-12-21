@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["FF_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        if let dark = ProcessInfo.processInfo.environment["FF_DARK"] { NSApp.appearance = NSAppearance(named: dark == "0" ? .aqua : .darkAqua) }
         #endif
         #if BENCH
         Bench.mark("didFinishLaunching")

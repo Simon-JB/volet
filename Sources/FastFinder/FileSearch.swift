@@ -37,23 +37,27 @@ final class FileSearch {
     init(home: String, index: FolderIndex) { self.home = home; self.index = index }
 
     func begin() {
-        session = Token()
-        scope = .all; folder = nil; query = ""
+        session.cancel(); session = Token()
+        scope = .all; folder = nil; query = ""; names = nil; isScanning = false
         clear()
-        scan()
     }
+    /// Reads the names of all files, unless that was done. It is a lot of work, so only for a search that lists files.
+    func prepare() { if names == nil, !isScanning { scan() } }
+    private var isScanning = false
     /// Stops everything and frees the list of names.
-    func end() { session.cancel(); token.cancel(); names = nil; folders = []; clear(); onUpdate = nil }
+    func end() { session.cancel(); token.cancel(); names = nil; folders = []; isScanning = false; clear(); onUpdate = nil }
 
     func setScope(_ s: Scope) { scope = s; restart() }
-    func setFolder(_ f: String?) { folder = f; names = nil; scan(); restart() }
+    func setFolder(_ f: String?) { folder = f; names = nil; session.cancel(); session = Token(); scan(); restart() }
 
     private func clear() { nameHits = []; spotNames = []; spotText = []; readText = []; usual = []; busy = 0 }
     private func inFolder(_ p: String) -> Bool { folder.map { p == $0 || p.hasPrefix($0 == "/" ? "/" : $0 + "/") } ?? true }
 
     private func scan() {
         let s = session, f = folder, index = index
+        isScanning = true
         fast.async {
+            if s.isCancelled { return }
             var paths = index.paths
             if let f {
                 paths = paths.filter { $0 == f || $0.hasPrefix(f == "/" ? "/" : f + "/") }
@@ -61,10 +65,10 @@ final class FileSearch {
                 if paths.isEmpty { paths = FileNames.folders(under: f, limit: 50_000) }
             }
             if s.isCancelled { return }
-            let n = FileNames(folders: paths)
+            let n = FileNames(folders: paths, isCancelled: { s.isCancelled })
             DispatchQueue.main.async {
                 guard !s.isCancelled, self.folder == f else { return }
-                self.names = n
+                self.names = n; self.isScanning = false
                 self.folders = paths
                 if self.query.isEmpty { self.onUpdate?() } else { self.restart() }
             }

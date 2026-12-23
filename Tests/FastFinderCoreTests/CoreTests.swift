@@ -113,6 +113,48 @@ func key(_ s: String) -> [UInt8] { TextKey.fold(s) }
         let again = FolderIndex(roots: [], cacheFile: cache, home: s.root); again.loadCache()
         #expect(again.count == idx.count)
     }
+    @Test func readsOnlyWhatChanged() throws {
+        let s = Sandbox(), fm = FileManager.default, root = s.path("home")
+        for a in 0..<6 { for b in 0..<5 { s.dir("home/a\(a)/b\(b)/c") } }
+        s.dir("home/a1/node_modules/x"); s.dir("home/Library/y"); s.dir("home/Été/dedans")
+        let cache = URL(fileURLWithPath: s.path("cache"))
+        func index() -> FolderIndex { FolderIndex(roots: [root, root + "/Library"], excluded: [root + "/Library"], cacheFile: cache, home: root) }
+        func truth() -> [String] { let i = FolderIndex(roots: [root, root + "/Library"], excluded: [root + "/Library"], home: root); i.rebuild(); return i.paths }
+        var idx = index()
+        idx.rebuild()
+        let all = idx.count
+        #expect(idx.readLast == all && idx.paths == truth())
+        idx.rebuild()
+        #expect(idx.readLast == 0 && idx.count == all)
+        // Another launch goes on from what was saved.
+        idx = index(); idx.loadCache(); idx.rebuild()
+        #expect(idx.readLast == 0 && idx.paths == truth())
+        // Added, renamed with what it holds, removed, moved, and one that was announced.
+        s.dir("home/a0/new/deep/er")
+        try fm.moveItem(atPath: root + "/a2", toPath: root + "/z2")
+        try fm.removeItem(atPath: root + "/a3/b1")
+        try fm.moveItem(atPath: root + "/a4/b0", toPath: root + "/a5/b9")
+        s.dir("home/a5/said"); idx.add(root + "/a5/said")
+        idx.rebuild()
+        #expect(idx.paths == truth() && idx.readLast < all)
+        idx.rebuild()
+        #expect(idx.readLast == 0)
+        // Hidden leaves no date behind: all are read when asked.
+        #expect(chflags(root + "/a0/b0", UInt32(UF_HIDDEN)) == 0)
+        idx.rebuild(full: true)
+        #expect(idx.paths == truth() && !idx.paths.contains(root + "/a0/b0"))
+        // One that can't be read is tried again.
+        #expect(chmod(root + "/a1", 0) == 0)
+        idx.rebuild(full: true); idx.rebuild()
+        #expect(idx.readLast == 1)
+        #expect(chmod(root + "/a1", 0o755) == 0)
+        idx.rebuild()
+        #expect(idx.paths == truth() && idx.paths.contains(root + "/a1/b0/c"))
+        // Dates that don't belong to the list are not used.
+        try Data(count: 24).write(to: cache.appendingPathExtension("dates"))
+        idx = index(); idx.loadCache(); idx.rebuild()
+        #expect(idx.readLast == idx.count && idx.paths == truth())
+    }
     @Test func whatIsUsedOftenRises() {
         var f = Frecency(); let day = 86_400.0, now = 1000 * day
         func use(_ p: String, _ n: Int, daysAgo: Double) { for _ in 0..<n { f.visit(p, now: now - daysAgo * day) } }

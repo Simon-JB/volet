@@ -157,6 +157,8 @@ class ToolView: NSView {
     /// Something was moved, copied, trashed or put back.
     func filesChanged() {}
     func sizesChanged() {}
+    /// Another pane, folder or selection, for a tool that works beside them.
+    func panesMoved() {}
     func iconsChanged() {}
 }
 

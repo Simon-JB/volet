@@ -15,6 +15,8 @@ A two-pane file manager for macOS, made to be used from the keyboard.
 - Every file operation can be undone with `⌘Z`.
 - Files are never overwritten: replaced items go to the Trash.
 - Opens zip, tar, 7z and rar archives like folders.
+- Ask (`⇧⌘A`): ask questions about your files, get a folder summarized, or describe how to rename and sort files and review each change first. Optional, runs on your Mac, needs macOS 27.2+.
+- Inbox (`⌥6`): new files in Downloads and on the Desktop, each with a clear name and the folder where you usually put its kind. You accept or change each one. Optional, runs on your Mac.
 - Disk usage map, duplicate finder, folder compare and sync.
 - Preview pane, Quick Look, Shortcuts and Services.
 - Network drives load in the background.
@@ -53,6 +55,8 @@ Volet does not update itself. Check Releases for new versions.
 | `F5` / `F6` | Copy / move |
 | `⌘K` | Go to, find, run a command |
 | `Space` | Quick Look |
+| `⇧⌘A` | Ask about files, or plan changes |
+| `⌥6` | Inbox: name and put away new files |
 | `⌘Z` | Undo |
 | `?` | All shortcuts |
 

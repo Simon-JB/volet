@@ -10,7 +10,8 @@ public final class FileNames: @unchecked Sendable {
     private var chunks: [Chunk] = []
     public var count: Int { chunks.reduce(0) { $0 + $1.files.count } }
 
-    public init(folders: [String]) {
+    /// Stops early, with what it has, once `isCancelled`.
+    public init(folders: [String], isCancelled: () -> Bool = { false }) {
         self.folders = folders
         let size = 256, n = (folders.count + size - 1) / size
         chunks = [Chunk](repeating: Chunk(), count: n)
@@ -19,6 +20,7 @@ public final class FileNames: @unchecked Sendable {
             DispatchQueue.concurrentPerform(iterations: n) { c in
                 var chunk = Chunk()
                 for f in (c * size)..<min((c + 1) * size, folders.count) {
+                    if isCancelled() { break }
                     DirectoryLoader.files(folders[f]) { name, modified in
                         let a = chunk.names.count, k = chunk.keys.count
                         chunk.names.append(contentsOf: name.utf8)

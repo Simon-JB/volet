@@ -30,6 +30,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     var finderOrigins: [String: [String: String]] = [:]
     var otherTrashes: [String] = []
     private let viewControl = NSSegmentedControl()
+    private let inboxButton = InboxButton(frame: NSRect(x: 0, y: 4, width: 46, height: 22))
     private let badge = OperationsBadge(frame: NSRect(x: 0, y: 5, width: 104, height: 19))
     let center: OperationCenter
     private let operationsView: OperationsView
@@ -117,6 +118,10 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             }
         }
         badge.onClick = { [weak self] _ in self?.perform(.operations) }
+        inboxButton.onClick = { [weak self] _ in if let self, self.isAvailable(.inbox) { self.perform(.inbox) } }
+        Inbox.shared.onCount = { [weak self] in self?.inboxButton.show(Inbox.shared.fresh.count); self?.sidebar.redraw() }
+        // Once the window is there and the panes are full.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Inbox.shared.start() }
         Icons.shared.onUpdate = { [weak self] in self?.panes.forEach { $0.redrawRows() }; self?.palette.redrawRows(); self?.tool?.iconsChanged() }
         panes.forEach { $0.reload() }
         active.isActive = true
@@ -356,6 +361,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         let pane = active, wasHidden = selectionBar.isHidden, marks = isCovered(pane) ? 0 : pane.marks.count
         selectionBar.update(count: marks, size: marks == 0 ? 0 : pane.targetSize, readOnly: pane.archive != nil, inTrash: trashRoot != nil)
         if wasHidden != selectionBar.isHidden || !selectionBar.isHidden { root.needsLayout = true }
+        tool?.panesMoved()
     }
 
     /// Something done with the mouse a second time is a good moment to mention its key, once.
@@ -379,8 +385,14 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private var weights: [ObjectIdentifier: CGFloat] = [:]
     private var dividers: [PaneDivider] = []
     private func weight(_ v: NSView) -> CGFloat { weights[ObjectIdentifier(v)] ?? 1 }
-    /// A tool is given as much room as two panes.
-    private var startingWeights: [ObjectIdentifier: CGFloat] { tool.map { [ObjectIdentifier($0): 2] } ?? [:] }
+    /// A tool is given as much room as two panes, but for one that works beside them.
+    private var startingWeights: [ObjectIdentifier: CGFloat] {
+        guard let tool else { return [:] }
+        guard isBeside else { return [ObjectIdentifier(tool): 2] }
+        let others = CGFloat(slots.count - 1), room = root.bounds.width - (sidebar.isHidden ? 0 : Sidebar.width)
+        return [ObjectIdentifier(tool): others * Self.besideWidth / max(Self.besideWidth, room - Self.besideWidth)]
+    }
+    private static let besideWidth: CGFloat = 400
 
     // MARK: Adding and removing panes
 
@@ -388,7 +400,8 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private var slots: [NSView] {
         var out: [NSView]
         if let tool {
-            if covered.isEmpty { out = [tool] + companions as [NSView] }
+            if isBeside { out = (store.state.singlePane ? [active] : panes.filter { !covered.contains($0) }) + [tool] as [NSView] }
+            else if covered.isEmpty { out = [tool] + companions as [NSView] }
             else if store.state.singlePane { out = [tool] }
             else {
                 out = panes.filter { !covered.contains($0) }
@@ -462,8 +475,11 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
 
     /// Widens the window if needed. False when the screen has no room for one more.
     private func makeRoomForPane() -> Bool {
+        let needed = CGFloat(slots.count + (tool == nil || isBeside ? 1 : 2)) * (minPaneWidth + 1)
+        return makeRoom(needed)
+    }
+    private func makeRoom(_ needed: CGFloat) -> Bool {
         guard let window else { return false }
-        let needed = CGFloat(slots.count + (tool == nil ? 1 : 2)) * (minPaneWidth + 1)
         if root.bounds.width >= needed { return true }
         guard !window.styleMask.contains(.fullScreen), let screen = window.screen?.visibleFrame, screen.width >= needed else { return false }
         var f = window.frame
@@ -491,16 +507,16 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             next.navigate(path)
             next.focus()
         }
-        if tool == nil, store.state.singlePane { store.state.singlePane = false; root.needsLayout = true }
+        if tool == nil || isBeside, store.state.singlePane { store.state.singlePane = false; root.needsLayout = true }
     }
 
     /// Adds a pane to the right of the active one and moves there.
     @discardableResult private func addPane(_ path: String, select: String? = nil, focus: Bool = true) -> Bool {
         guard makeRoomForPane() else { noRoom(); return false }
-        if tool == nil, store.state.singlePane { store.state.singlePane = false }
+        if tool == nil || isBeside, store.state.singlePane { store.state.singlePane = false }
         let pane = PaneView(tabs: [path], active: 0)
         // Beside the map and the duplicates, for as long as they are open.
-        if tool != nil, covered.isEmpty {
+        if tool != nil, covered.isEmpty, !isBeside {
             companions.insert(pane, at: (companions.firstIndex(of: active) ?? companions.count - 1) + 1)
             if companions.count == 1 { activeIndex = panes.count - 1 }
         }
@@ -522,11 +538,11 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         guard panes.count > 2 else { toast.show("Two panes is the minimum", hint: "\(Action.singlePane.shortcut) shows just one", seconds: 2.5); return }
         let closing = active, i = activeIndex
         // Focus the neighbour first, so the pane being removed never holds the keyboard.
-        if let tool {
+        if let tool, !isBeside {
             companions.removeAll { $0 === closing }
             window?.makeFirstResponder(tool)
             activeIndex = panes.firstIndex { $0 === companions.last ?? covered.first ?? toolOrigin } ?? 0
-        } else { panes[i > 0 ? i - 1 : 1].focus() }
+        } else if let next = panes.indices.filter({ $0 != i && !isCovered(panes[$0]) }).min(by: { abs($0 - i) < abs($1 - i) }) { panes[next].focus() } else { panes[i > 0 ? i - 1 : 1].focus() }
         panes.remove(at: i)
         if activeIndex > i { activeIndex -= 1 }
         closing.delegate = nil
@@ -546,13 +562,22 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     private var companions: [PaneView] = []
     private var toolOrigin: PaneView?, toolOriginPath = "", weightsBefore: [ObjectIdentifier: CGFloat] = [:]
     var hasPaneBesideTool: Bool { tool != nil && slots.contains { $0 is PaneView } }
-    func isCovered(_ pane: PaneView) -> Bool { tool != nil && !slots.contains(pane) }
+    func isCovered(_ pane: PaneView) -> Bool { isBeside ? covered.contains(pane) : tool != nil && !slots.contains(pane) }
+    /// The tool sits at the right of the panes, which stay in use.
+    private(set) var isBeside = false
+    /// Panes a tool beside them has to cover, when neither the window nor the screen has room for all.
+    func coveredBeside() -> [PaneView] {
+        let shown = slots.filter { !($0 is PreviewPane) }.count, left = sidebar.isHidden ? 0 : Sidebar.width
+        if makeRoom(left + Self.besideWidth + CGFloat(shown) * (minPaneWidth + 1)) || shown < 2 { return [] }
+        return panes.filter { $0 !== active }
+    }
 
-    func show(tool t: ToolView, over pair: [PaneView]) {
+    func show(tool t: ToolView, over pair: [PaneView], beside: Bool = false) {
         weightsBefore = weights
-        tool = t; covered = pair; toolOrigin = active; toolOriginPath = active.path
+        tool = t; covered = pair; isBeside = beside; toolOrigin = active; toolOriginPath = active.path
         weights = startingWeights
-        if !pair.isEmpty { weights[ObjectIdentifier(t)] = pair.reduce(0) { $0 + (weightsBefore[ObjectIdentifier($1)] ?? 1) } ; for p in panes where !pair.contains(p) { weights[ObjectIdentifier(p)] = weightsBefore[ObjectIdentifier(p)] } }
+        if beside { for p in panes { weights[ObjectIdentifier(p)] = nil } }
+        else if !pair.isEmpty { weights[ObjectIdentifier(t)] = pair.reduce(0) { $0 + (weightsBefore[ObjectIdentifier($1)] ?? 1) } ; for p in panes where !pair.contains(p) { weights[ObjectIdentifier(p)] = weightsBefore[ObjectIdentifier(p)] } }
         root.addSubview(t, positioned: .below, relativeTo: dividers.first ?? operationsView)
         // Before the panes hide, or macOS hands the keyboard to one of them.
         window?.makeFirstResponder(t)
@@ -571,6 +596,14 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     /// Shows a folder, or the folder an item is in, in the pane beside the map or the duplicates.
     /// False when the tool in front is not one of those.
     @discardableResult func showBeside(_ path: String, select: String? = nil, focus: Bool = false) -> Bool {
+        if isBeside {
+            // In the pane that is already there, else in the one next to the folder that is worked on.
+            let shown = slots.compactMap { $0 as? PaneView }
+            let pane = shown.first { $0.path == path } ?? shown.first { $0 !== active } ?? active
+            pane.navigate(path, select: select)
+            if focus { pane.focus() }
+            return true
+        }
         guard tool != nil, covered.isEmpty else { return false }
         if let pane = companions.contains(active) ? active : companions.first {
             activeIndex = panes.firstIndex(of: pane)!
@@ -584,7 +617,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         guard let t = tool else { return false }
         let beside = companions, origin = toolOrigin
         if let p = preview, beside.contains(where: { $0 === p.source }) { preview = nil; p.shutDown() }
-        tool = nil; toolFocused = false; companions = []; covered = []; toolOrigin = nil
+        tool = nil; toolFocused = false; companions = []; covered = []; isBeside = false; toolOrigin = nil
         t.stop()
         t.isActive = false
         retire(t)
@@ -601,7 +634,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         updateSelectionBar()
         return true
     }
-    func toolCursorMoved() { refreshPreview() }
+    func toolCursorMoved() { refreshPreview(); tidyMemory() }
     func closePreviewForTool() { closePreview() }
     /// Fades away. Should a click give it the keyboard meanwhile, that goes back where it belongs.
     private func retire(_ v: NSView) {
@@ -647,8 +680,8 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         if store.state.singlePane { root.needsLayout = true }
         refreshPreview()
     }
-    /// Once browsing pauses, hands memory left over from big folders back to macOS.
-    private func tidyMemory() {
+    /// Once browsing pauses, in a pane or a tool, hands memory left over from big folders back to macOS.
+    func tidyMemory() {
         tidy.forEach { $0.cancel() }
         let soon = DispatchWorkItem { _ = malloc_zone_pressure_relief(nil, 0) }
         // After a longer pause, lists kept only to make going back instant are dropped too.
@@ -672,6 +705,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     func paneChanged(_ pane: PaneView) {
         // Taken elsewhere from a search or the command line while the tool hides it.
         if pane === active, pane === toolOrigin, pane.path != toolOriginPath, isCovered(pane) { closeTool(); return }
+        tool?.panesMoved()
         tidyMemory()
         watchTour()
         updateTabBars()
@@ -750,6 +784,8 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         case .trash: trashRoot == nil ? trash() : putBack()
         case .extract: extract()
         case .rotateLeft, .rotateRight, .createPDF, .convertImage, .removeBackground: quickAction(action)
+        case .ask: showAsk()
+        case .inbox: showInbox()
         case .duplicates: showDuplicates()
         case .compare: showCompare()
         case .spaceMap: showSpaceMap()
@@ -849,9 +885,11 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         viewControl.refusesFirstResponder = true
         viewControl.controlSize = .small
         viewControl.sizeToFit()
-        let size = viewControl.frame.size, displayX = badge.frame.width + 8, viewX = displayX + 26 + 8
+        let size = viewControl.frame.size, displayX = badge.frame.width + 8 + inboxButton.frame.width + 6, viewX = displayX + 26 + 8
         let box = NSView(frame: NSRect(x: 0, y: 0, width: viewX + size.width + 10, height: 28))
         box.addSubview(badge)
+        inboxButton.setFrameOrigin(NSPoint(x: badge.frame.width + 6, y: 4))
+        box.addSubview(inboxButton)
         let display = NSButton(image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Display") ?? NSImage(), target: self, action: #selector(displayClicked(_:)))
         display.isBordered = false
         display.refusesFirstResponder = true
@@ -932,6 +970,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
 
     var activePath: String { active.path }
     func displayName(_ path: String) -> String { active.title(path) }
+    func sidebarPerform(_ a: Action) { if isAvailable(a) { perform(a) } else { NSSound.beep() } }
     func sidebarOpen(_ path: String, how: SidebarList.Open) {
         let pane = active, other = self.other
         whenReachable(path) { [weak self] p in
@@ -1065,7 +1104,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             return menu([[entry(.newFolder), entry(.newFile), entry("Paste", "v", .paste, on: !inside), entry(.pasteMove)],
                          [submenu("View", menu([[entry(.viewList, "List", checked: mode == .list), entry(.viewSmall, "Small Grid", checked: mode == .small), entry(.viewBig, "Big Grid", checked: mode == .big)]])),
                           submenu("Sort By", pane.sortMenu()), entry(.hidden, store.state.showHidden ? "Hide Hidden Files" : "Show Hidden Files"), entry(.refresh)],
-                         [entry(.allSizes), entry(.spaceMap), entry(.duplicates), entry(.compare), entry(.terminal), entry(.pin, store.state.pins.contains(pane.path) ? "Unpin This Folder" : "Pin This Folder"), entry(.reveal)]])
+                         [entry(.ask), entry(.inbox), entry(.allSizes), entry(.spaceMap), entry(.duplicates), entry(.compare), entry(.terminal), entry(.pin, store.state.pins.contains(pane.path) ? "Unpin This Folder" : "Pin This Folder"), entry(.reveal)]])
         }
         if trashRoot != nil {
             return menu([[entry(.putBack), entry(.moveTo), entry(.copyTo)], [entry(.open), entry(.preview), entry(.info), entry(.reveal)], [entry(.deleteForGood), entry(.emptyTrash)]])
@@ -1074,7 +1113,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         return menu([[entry(.open)] + (folder ? [entry(.openInTab)] : []) + [entry(.openNextPane, folder ? "Open in Next Pane" : "Preview in Next Pane"), entry(.openWith), entry(.preview), entry(.info)],
                      [entry("Cut", "x", .cut, on: !inside), entry("Copy", "c", .copy), entry(.copyPath), entry(.duplicate)],
                      [entry(.copyOther), entry(.moveOther), entry(.copyTo), entry(.moveTo)],
-                     [entry(.rename)] + (archives || inside ? [entry(.extract, inside ? "Extract Whole Archive" : nil)] : []) + [entry(.compress)]
+                     [entry(.rename)] + (archives || inside ? [entry(.extract, inside ? "Extract Whole Archive" : nil)] : []) + [entry(.compress)] + (inside ? [] : [entry(.ask)])
                         + (item.isDirectory && !inside ? [entry(.folderSizes)] : []),
                      inside ? [] : quickMenu(pane),
                      [entry(.reveal), entry(.trash)]])
@@ -1221,7 +1260,32 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         return dir
     }
 
-    private func folderItems(_ text: String, first: [(String, String)] = [], run: @escaping (String) -> Void, alternate: ((String) -> Void)? = nil) -> [PaletteItem] {
+    /// What to do with a folder that isn't there yet. A name without a path is for one in `base`.
+    private struct NewFolder { var base: String, run: (String) -> Void, alternate: ((String) -> Void)? }
+    private func newFolderItem(_ text: String, _ new: NewFolder) -> PaletteItem? {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, typed != "~" else { return nil }
+        let path = Paths.normalize(typed.hasPrefix("~/") ? Store.home + typed.dropFirst(1) : typed.hasPrefix("/") ? typed : Paths.join(new.base, typed))
+        guard Archive.locate(path) == nil, Trash.root(of: path) == nil else { return nil }
+        if Servers.shared.mount(of: path) != nil {
+            // Asking a server could take a while: goes by what it already listed.
+            let there = listing(Paths.parent(path)), key = TextKey.fold(Paths.name(path))
+            guard !there.isEmpty, !there.contains(where: { $0.key == key }) else { return nil }
+        } else {
+            let from = Paths.nearestExisting(path)
+            guard from != path, Paths.isDirectory(from), access(from, W_OK) == 0 else { return nil }
+        }
+        return PaletteItem(title: "New folder “\(Paths.name(path))”", detail: "in \(Paths.abbreviate(Paths.parent(path), home: Store.home))", icon: NSWorkspace.shared.icon(for: .folder),
+                           run: { new.run(path) }, alternate: new.alternate.map { f in { f(path) } })
+    }
+    private func folderItems(_ text: String, first: [(String, String)] = [], new: NewFolder? = nil, run: @escaping (String) -> Void, alternate: ((String) -> Void)? = nil) -> [PaletteItem] {
+        /// After the best few, so that it can be seen without being what ↩ does when a folder fits.
+        func withNew(_ items: [PaletteItem]) -> [PaletteItem] {
+            guard let item = new.flatMap({ newFolderItem(text, $0) }) else { return items }
+            var out = items
+            out.insert(item, at: min(4, out.count))
+            return out
+        }
         func make(_ p: String, title: String? = nil, shortcut: String = "") -> PaletteItem {
             let short = Paths.abbreviate(p, home: Store.home)
             return PaletteItem(title: title ?? active.title(p), detail: title != nil || p == Store.home || p == "/" ? short : Paths.abbreviate(Paths.parent(p), home: Store.home), icon: Icons.shared.icon(path: p), shortcut: shortcut,
@@ -1231,7 +1295,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         if !text.hasPrefix("/"), !text.hasPrefix("~"), text.contains("/"), let base = resolve(text.split(separator: "/", omittingEmptySubsequences: false).dropLast().map(String.init)) {
             let tail = text.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
             let short = Paths.abbreviate(base, home: Store.home)
-            return folderItems((short.hasSuffix("/") ? short : short + "/") + tail, first: first, run: run, alternate: alternate)
+            return folderItems((short.hasSuffix("/") ? short : short + "/") + tail, first: first, new: new, run: run, alternate: alternate)
         }
         if text.hasPrefix("/") || text.hasPrefix("~") {
             let typed = text == "~" ? "~/" : text
@@ -1246,16 +1310,16 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
                 tail.isEmpty ? (0, i) : Matcher.score(key, i.key).map { ($0, i) }
             }
             found.sort { $0.0 != $1.0 ? $0.0 > $1.0 : TextKey.naturalCompare($0.1.key, $1.1.key) < 0 }
-            return out + found.prefix(200).map { make(Paths.join(dir, $0.1.name)) }
+            return withNew(out + found.prefix(200).map { make(Paths.join(dir, $0.1.name)) })
         }
         let query = text.trimmingCharacters(in: .whitespaces)
         if query.isEmpty {
             var seen = Set(first.map(\.0)), out = first.map { make($0.0, title: $0.1) }
             for (i, p) in store.state.pins.enumerated() where seen.insert(p).inserted { out.append(make(p, shortcut: i < 9 ? "⌘\(i + 1)" : "")) }
-            for p in store.state.frecency.top(30) where seen.insert(p).inserted && p != active.path { out.append(make(p)) }
+            for p in store.state.frecency.top(30) where p != active.path && (Servers.shared.mount(of: p) != nil || Paths.isDirectory(p)) && seen.insert(p).inserted { out.append(make(p)) }
             return out
         }
-        return folders(matching: query).map { make($0) }
+        return withNew(folders(matching: query).map { make($0) })
     }
     /// Folders by name. iCloud Drive goes by the name it is shown under: nobody would type its real one.
     private func folders(matching query: String, limit: Int? = nil) -> [String] {
@@ -1308,6 +1372,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         let pane = active, other = self.other, here = active.folder, search = fileSearch
         func label() -> String { "\(Kinds.files.label)  ·  \(search.scope.title)  ·  \(search.folder == nil ? "Everywhere" : "In \(pane.title(here))")" }
         search.begin()
+        search.prepare()
         search.onUpdate = { [weak self] in self?.palette.refresh(live: true) }
         func show(_ path: String, in p: PaneView) {
             guard Paths.exists(path) else { store.state.picks?.forget(path); toast.show("“\(Paths.name(path))” no longer exists", error: true); return }
@@ -1333,7 +1398,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             return label()
         }
         config.text = text
-        config.onClose = { [weak self] in search.end(); self?.findingFiles = false }
+        config.onClose = { [weak self] in search.end(); self?.findingFiles = false; self?.tidyMemory() }
         palette.show(config)
     }
 
@@ -1347,13 +1412,19 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             .map { (panes[$0].path, panes.count == 2 ? "Other pane" : $0 == here + 1 ? "Next pane" : $0 == here - 1 ? "Previous pane" : "Pane \($0 + 1)") }
     }
 
+    /// Any folder, for a tool to do something with. With `base`, also one that has yet to be made, which `then` is told.
+    func chooseFolder(_ label: String, hint: String = "↩ choose     ⇥ complete path     esc cancel", items: (() -> [PaletteItem])? = nil, recent: [String] = [], base: String? = nil, then: @escaping (String, Bool) -> Void) {
+        listed.path = ""
+        let here = recent.map { ($0, DatedFolders.shown($0) ?? displayName($0)) } + ([(active.path, "This pane")] + paneChoices).filter { !recent.contains($0.0) }
+        palette.show(PaletteConfig(label: label, placeholder: "Folder", hint: hint, empty: "No folder found") { [unowned self] text in if text.isEmpty, let items { return items() }; return folderItems(text, first: here, new: base.map { NewFolder(base: $0, run: { then($0, true) }, alternate: nil) }, run: { then($0, false) }) })
+    }
     func showDestination(_ kind: TransferKind) {
         let sources = active.targets
         guard !sources.isEmpty else { NSSound.beep(); return }
         listed.path = ""
-        let verb = kind == .copy ? "Copy" : "Move", places = paneChoices
+        let verb = kind == .copy ? "Copy" : "Move", places = paneChoices, here = active.archive.map { Paths.parent($0.file) } ?? active.path
         palette.show(PaletteConfig(label: "\(verb) \(Format.items(sources)) to", placeholder: "Destination folder", hint: "↩ \(verb.lowercased())     ⌘↩ \(verb.lowercased()) and go there     ⇥ complete path     esc cancel", empty: "No folder found") { [unowned self] text in
-            folderItems(text, first: places, run: { self.transfer(kind, sources, to: $0) },
+            folderItems(text, first: places, new: NewFolder(base: here, run: { self.transfer(kind, sources, to: $0, making: true) }, alternate: { self.transfer(kind, sources, to: $0, goThere: true, making: true) }), run: { self.transfer(kind, sources, to: $0) },
                         alternate: { self.transfer(kind, sources, to: $0, goThere: true) })
         })
     }
@@ -1406,9 +1477,9 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             func folders(_ text: String) -> [PaletteItem] { folderItems(text, run: { self.goOrSwitch($0, in: pane) }, alternate: { self.goOrSwitch($0, in: other, only: true) }) }
             switch state.kinds {
             case .folders: search.search(""); return (query.isEmpty || path ? [] : serverItems(query)) + folders(text)
-            case .files: search.search(text); return search.results.map(fileItem)
+            case .files: search.prepare(); search.search(text); return search.results.map(fileItem)
             case .actions: search.search(""); return actionItems(text)
-            case .all: break
+            case .all: search.prepare()
             }
             if query.isEmpty || path { search.search(""); return folders(text) }
             let actions = actionItems(text), folded = TextKey.fold(query)
@@ -1464,7 +1535,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             self.palette.refresh()
         }
         config.text = text
-        config.onClose = { [weak self] in search.end(); self?.everything = nil }
+        config.onClose = { [weak self] in search.end(); self?.everything = nil; self?.tidyMemory() }
         palette.show(config)
     }
 
@@ -1565,7 +1636,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         let op = FileOperation(kind: kind, label: label, reads: reads, writes: writes, destination: destination, isHeavy: heavy, work: work) { [weak self] op in
             guard let self else { return }
             let result = op.result
-            for case .moved(let from, let to) in result.undo { self.store.folderMoved(from: from, to: to); self.panes.forEach { $0.sorts = Store.moved($0.sorts, from, to) } }
+            for case .moved(let from, let to) in result.undo { Inbox.shared.moved(from, to); self.store.folderMoved(from: from, to: to); self.panes.forEach { $0.sorts = Store.moved($0.sorts, from, to) } }
             if result.undo.contains(where: { if case .trashed = $0 { true } else { false } }) {
                 var notes = self.store.state.trashNotes ?? TrashNotes()
                 notes.add(result.undo)
@@ -1669,7 +1740,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
         }
     }
 
-    func transfer(_ kind: TransferKind, _ sources: [String], to dir: String, goThere: Bool = false) {
+    func transfer(_ kind: TransferKind, _ sources: [String], to dir: String, goThere: Bool = false, making: Bool = false) {
         guard !sources.isEmpty else { NSSound.beep(); return }
         if Archive.locate(dir) != nil || kind == .move && Archive.locate(sources[0]) != nil { readOnly(); return }
         if kind == .move, sources.allSatisfy({ Paths.parent($0) == dir }) { toast.show("Already in that folder"); return }
@@ -1677,7 +1748,7 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             if kind == .move, Trash.root(of: sources[0]) == nil { trash(sources) } else { toast.show("Things are moved to the Trash, not copied into it") }
             return
         }
-        guard ([dir] + sources).contains(where: { Servers.shared.mount(of: $0) != nil }) else { transfer(kind, sources, to: dir, goThere: goThere, clashes: FileOperations.conflicts(sources, into: dir)); return }
+        guard ([dir] + sources).contains(where: { Servers.shared.mount(of: $0) != nil }) else { transfer(kind, sources, to: dir, goThere: goThere, making: making, clashes: FileOperations.conflicts(sources, into: dir)); return }
         // A server may take its time to say what's already there.
         let slow = DispatchWorkItem { [weak self] in self?.toast.show("Checking what’s in \(Paths.name(dir))…", seconds: nil) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: slow)
@@ -1686,40 +1757,46 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             DispatchQueue.main.async { [weak self] in
                 slow.cancel()
                 self?.toast.isHidden = true
-                self?.transfer(kind, sources, to: dir, goThere: goThere, clashes: clashes)
+                self?.transfer(kind, sources, to: dir, goThere: goThere, making: making, clashes: clashes)
             }
         }
     }
-    private func transfer(_ kind: TransferKind, _ sources: [String], to dir: String, goThere: Bool, clashes: [String]) {
-        guard !clashes.isEmpty else { run(kind, sources, to: dir, policy: .keepBoth, goThere: goThere); return }
+    private func transfer(_ kind: TransferKind, _ sources: [String], to dir: String, goThere: Bool, making: Bool, clashes: [String]) {
+        guard !clashes.isEmpty else { run(kind, sources, to: dir, policy: .keepBoth, goThere: goThere, making: making); return }
         let verb = kind == .copy ? "Copy" : "Move", what = clashes.count == 1 ? "it" : "them"
         let label = clashes.count == 1 ? "“\(Paths.name(clashes[0]))” already exists in \(active.title(dir))" : "\(clashes.count) of \(sources.count) items already exist in \(active.title(dir))"
         palette.show(PaletteConfig(label: label, placeholder: "Choose, or type k, r or s", hint: "↩ choose     esc cancel everything", empty: "Type k, r or s") { [unowned self] text in
             let q = TextKey.fold(text.trimmingCharacters(in: .whitespaces))
-            func option(_ t: String, _ d: String, _ p: ConflictPolicy) -> PaletteItem { PaletteItem(title: t, detail: d) { self.run(kind, sources, to: dir, policy: p, goThere: goThere) } }
+            func option(_ t: String, _ d: String, _ p: ConflictPolicy) -> PaletteItem { PaletteItem(title: t, detail: d) { self.run(kind, sources, to: dir, policy: p, goThere: goThere, making: making) } }
             var all = [option("Keep both", "\(verb) \(what) under a new name", .keepBoth), option("Replace", "The existing \(clashes.count == 1 ? "item goes" : "items go") to the Trash", .replace)]
             all.append(option("Skip", sources.count > clashes.count ? "\(verb) only the others" : "Leave \(what) alone", .skip))
             return q.isEmpty ? all : all.filter { TextKey.fold($0.title).starts(with: q) }
         })
     }
 
-    private func run(_ kind: TransferKind, _ sources: [String], to dir: String, policy: ConflictPolicy, goThere: Bool) {
-        let pane = active, archive = Archive.locate(sources[0])
+    private func run(_ kind: TransferKind, _ sources: [String], to dir: String, policy: ConflictPolicy, goThere: Bool, making: Bool) {
+        let pane = active, archive = Archive.locate(sources[0]), disk = making ? Paths.nearestExisting(dir) : dir
         // Renames and clones are near instant; only real copying counts towards the limit.
-        let heavy = archive != nil || Self.crossesDisks(sources, dir) || kind == .copy && (Servers.shared.mount(of: dir) != nil || !FileOperations.clones(dir))
+        let heavy = archive != nil || Self.crossesDisks(sources, disk) || kind == .copy && (Servers.shared.mount(of: dir) != nil || !FileOperations.clones(disk))
         pane.clearMarks()
-        if goThere, heavy { pane.navigate(dir) }
+        // A folder that has yet to be made can only be gone to afterwards.
+        let goesFirst = heavy && !making
+        if goThere, goesFirst { pane.navigate(dir) }
         let targets = sources.map { Paths.join(dir, Paths.name($0)) }, started = Date()
         operate("\(kind == .copy ? "Copying" : "Moving") \(Format.items(sources)) to \(pane.title(dir))", kind: kind == .copy ? .copy : .move,
                 reads: archive.map { [$0.file] } ?? (kind == .copy ? sources : []), writes: kind == .copy ? targets : sources + targets, destination: dir, heavy: heavy, sources: sources) { p in
-            if let archive { return FileOperations.extract(archive.file, items: sources.compactMap { Archive.locate($0)?.inner }, into: dir, policy: policy, progress: p) }
-            return FileOperations.transfer(kind, sources, into: dir, policy: policy, progress: p)
+            func work() -> OperationResult {
+                if let archive { return FileOperations.extract(archive.file, items: sources.compactMap { Archive.locate($0)?.inner }, into: dir, policy: policy, progress: p) }
+                return FileOperations.transfer(kind, sources, into: dir, policy: policy, progress: p)
+            }
+            return making ? FileOperations.making(dir, work) : work()
         } retry: { [weak self] failed in
-            self?.run(kind, failed, to: dir, policy: policy, goThere: false)
+            self?.run(kind, failed, to: dir, policy: policy, goThere: false, making: making)
         } done: { r in
+            if making, Paths.isDirectory(dir) { self.store.index.add(dir) }
             // Only moves the cursor if the user is still waiting for it.
             if -started.timeIntervalSinceNow < 1.5, let first = r.produced.first.map(Paths.name) {
-                if goThere, !heavy { pane.navigate(dir, select: first) }
+                if goThere, !goesFirst { pane.navigate(dir, select: first) }
                 else { for p in self.panes where p.path == dir { p.reload(select: first) } }
             }
             let same = kind == .copy && sources.allSatisfy { Paths.parent($0) == dir }
@@ -1797,7 +1874,10 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
             self?.tool?.sizesChanged()
         }
         for (name, on) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in sizes.index.isWatched = on }
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                sizes.index.isWatched = on
+                if !on { self?.tidyMemory() }
+            }
         }
     }
 
@@ -1992,5 +2072,5 @@ final class Browser: NSWindowController, NSWindowDelegate, PaneDelegate, Sidebar
     func closePanels() { palette.close() }
     #endif
     func windowDidBecomeKey(_ notification: Notification) { store.refreshIndex(); refreshServers(olderThan: 4) }
-    func shutDown() { if !borrowed.isEmpty { store.state.singlePane = wasSingle }; Practice.remove(); removeTool(); commandLine.stop(); store.saveNow() }
+    func shutDown() { if !borrowed.isEmpty { store.state.singlePane = wasSingle }; Practice.remove(); removeTool(); LocalModel.shared.quit(); Inbox.shared.quit(); commandLine.stop(); store.saveNow() }
 }

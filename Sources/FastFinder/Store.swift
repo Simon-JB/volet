@@ -42,6 +42,8 @@ struct SavedState: Codable {
     var askedAccess: [String]?
     /// Shortcut tips already given, so each comes once.
     var tips: [String]?
+    /// What was asked lately, for asking again. Kept on this Mac like the rest.
+    var requests: [String]?
     /// How far the first launch's guide got: nil once it's over, or for those who knew the app before it.
     var guide: Int?
 }
@@ -99,7 +101,9 @@ final class Store {
         guard !Access.isHeld, !indexing, force || -indexedAt.timeIntervalSinceNow > 300 else { return }
         indexing = true
         indexQueue.async {
-            self.index.rebuild()
+            self.index.rebuild(full: force)
+            // The list that was replaced is of no more use.
+            _ = malloc_zone_pressure_relief(nil, 0)
             DispatchQueue.main.async { self.indexing = false; self.indexedAt = Date() }
         }
     }

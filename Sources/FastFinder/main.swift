@@ -120,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 #if BENCH
 Bench.mark("main")
 #endif
+if CommandLine.arguments.contains(InboxHelper.argument) { InboxHelper.serve() }
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

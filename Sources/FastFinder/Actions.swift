@@ -8,7 +8,7 @@ enum Action: String, CaseIterable {
     case copyOther, moveOther, copyTo, moveTo, pasteMove, trash, putBack, deleteForGood, emptyTrash, lock, eject
     case extract, compress, folderSizes, allSizes
     case rotateLeft, rotateRight, createPDF, convertImage, removeBackground
-    case spaceMap, duplicates, compare
+    case ask, inbox, spaceMap, duplicates, compare
     case copyPath, reveal, terminal
     case mark, invert
     case openInTab, newPane, newTab, closeTab, nextTab, previousTab, openNextPane, previousPane, closePane, switchPane, sendToOther, swapPanes, singlePane
@@ -64,6 +64,8 @@ enum Action: String, CaseIterable {
         case .createPDF: return s("Create PDF", "Tools")
         case .convertImage: return s("Convert Image…", "Tools")
         case .removeBackground: return s("Remove Background", "Tools")
+        case .ask: return s("Ask About Files or Plan Changes…", "Tools", "a", [.command, .shift])
+        case .inbox: return s("Inbox: Name and Put Away New Files", "Tools", "6", .option)
         case .spaceMap: return s("Map of Disk Space", "Tools", "4", .option)
         case .duplicates: return s("Find Duplicates", "Tools", "5", .option)
         case .compare: return s("Compare and Sync Panes", "Tools", "c", [.command, .control])
@@ -132,7 +134,7 @@ enum Action: String, CaseIterable {
     var worksWhileTyping: Bool { self == .cancel || self == .commandLine || self == .operations || self == .settings }
 
     /// Replace the panes until closed.
-    var isTool: Bool { [.spaceMap, .duplicates, .compare].contains(self) }
+    var isTool: Bool { [.ask, .inbox, .spaceMap, .duplicates, .compare].contains(self) }
     /// Changes or reads pictures and PDFs, so only offered on those.
     var isQuickAction: Bool { [.rotateLeft, .rotateRight, .createPDF, .convertImage, .removeBackground].contains(self) }
 

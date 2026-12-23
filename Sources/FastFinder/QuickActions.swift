@@ -257,12 +257,12 @@ extension Browser {
 
     // MARK: Tools among the panes
 
-    func open(tool make: @autoclosure () -> ToolView, _ kind: Action, over pair: [PaneView] = []) {
+    func open(tool make: @autoclosure () -> ToolView, _ kind: Action, over pair: [PaneView] = [], beside: Bool = false) {
         if let t = tool { closeTool(); if t.kind == kind { return } }
         closePreviewForTool()
         let t = make()
         t.onClose = { [weak self] in self?.closeTool() }
-        show(tool: t, over: pair)
+        show(tool: t, over: beside ? coveredBeside() : pair, beside: beside)
         t.begin()
     }
     func showDuplicates() {

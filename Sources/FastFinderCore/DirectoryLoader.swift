@@ -57,9 +57,10 @@ public enum DirectoryLoader {
     }
 
     /// Names of real, visible subfolders. Used by the folder index.
-    public static func subfolders(_ path: String) -> [String] {
+    public static func subfolders(_ path: String) -> [String] { (try? readableSubfolders(path)) ?? [] }
+    static func readableSubfolders(_ path: String) throws -> [String] {
         var out: [String] = []
-        try? scan(path) { name, type, flags, _, _ in
+        try scan(path) { name, type, flags, _, _ in
             if type == 2, flags & ufHidden == 0, name.utf8.first != UInt8(ascii: "."), !PackageTypes.isPackage(name: name) {
                 out.append(name)
             }

@@ -37,7 +37,8 @@ struct PaletteConfig {
 
 /// Text field that keeps editing keys away from the menu bar.
 final class KeyField: NSTextField {
-    var onCommandReturn: (() -> Void)?
+    var onCommandReturn: (() -> Void)?, onFocus: (() -> Void)?
+    override func becomeFirstResponder() -> Bool { let yes = super.becomeFirstResponder(); if yes { onFocus?() }; return yes }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if let editor = currentEditor(), event.keyCode == 123 || event.keyCode == 124, mods.contains(.command), mods.isSubset(of: [.command, .shift]) {

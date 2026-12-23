@@ -7,6 +7,8 @@ final class Sidebar: NSView {
     struct Row { var title: String, path: String, symbol: String, key: String = "", isDrive = false
         /// Address of a server that isn't connected.
         var away: String?
+        /// Opens a tool rather than a folder.
+        var action: Action?
     }
     struct Section { var title: String, rows: [Row], empty: String? = nil }
 
@@ -51,6 +53,7 @@ final class Sidebar: NSView {
         let store = Store.shared, pins = store.state.pins
         func row(_ p: String, key: String = "") -> Row { Row(title: browser.displayName(p), path: p, symbol: Trash.root(of: p) == p ? "trash" : Servers.shared.mount(of: p)?.path == p || Servers.shared.away(p) != nil ? "network" : Glyphs.place(p), key: key) }
         var out: [Section] = []
+        out.append(Section(title: "", rows: [Row(title: "Inbox", path: "", symbol: "tray", key: Action.inbox.shortcut, action: .inbox)]))
         out.append(Section(title: "Pinned", rows: pins.enumerated().map { row($0.element, key: $0.offset < 9 ? "⌘\($0.offset + 1)" : "") },
                            empty: "\(Action.pin.shortcut) pins the folder you're in"))
         let servers = Servers.shared
@@ -76,6 +79,7 @@ final class Sidebar: NSView {
 protocol SidebarHost: AnyObject {
     var activePath: String { get }
     func displayName(_ path: String) -> String
+    func sidebarPerform(_ a: Action)
     func sidebarOpen(_ path: String, how: SidebarList.Open)
     func sidebarMenu(for row: Sidebar.Row) -> NSMenu
     func sidebarDropOperation(_ s: NSDraggingInfo, into dir: String) -> NSDragOperation
@@ -95,15 +99,16 @@ final class SidebarList: DrawnView {
         onDraw = { [weak self] in self?.paint($0) }
         onClick = { [weak self] p in
             guard let self, let row = self.row(at: p) else { return }
+            if let a = row.action { self.sidebar?.browser?.sidebarPerform(a); return }
             let mods = NSApp.currentEvent?.modifierFlags ?? []
             self.sidebar?.browser?.sidebarOpen(row.path, how: mods.contains(.command) ? .otherPane : .here)
         }
         onMiddleClick = { [weak self] p in
-            guard let self, let row = self.row(at: p) else { return }
+            guard let self, let row = self.row(at: p), row.action == nil else { return }
             self.sidebar?.browser?.sidebarOpen(row.path, how: .newTab)
         }
         onMenu = { [weak self] p in
-            guard let self, let row = self.row(at: p) else { return nil }
+            guard let self, let row = self.row(at: p), row.action == nil else { return nil }
             return self.sidebar?.browser?.sidebarMenu(for: row)
         }
         registerForDraggedTypes([.fileURL, .URL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
@@ -139,7 +144,7 @@ final class SidebarList: DrawnView {
             }
             for r in s.rows {
                 let rect = NSRect(x: 8, y: y + 1, width: b.width - 16, height: rowHeight - 2)
-                let selected = r.path == current, dropping = r.path == dropOn
+                let waiting = r.action == .inbox ? Inbox.shared.fresh.count : 0, selected = r.action == nil ? r.path == current : Inbox.shared.isOpen, dropping = r.path == dropOn
                 if selected || dropping || r.path == hover {
                     (dropping ? Theme.cursor.withAlphaComponent(0.35) : selected ? Theme.cursorInactive : Theme.cursorInactive.withAlphaComponent(0.5)).setFill()
                     NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
@@ -157,6 +162,12 @@ final class SidebarList: DrawnView {
                         tinted.draw(in: eject.insetBy(dx: 2, dy: 2), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                     }
                     right -= 22
+                } else if waiting > 0 {
+                    let t = waiting > 99 ? "99+" : "\(waiting)", w = max(20, textWidth(t, Theme.smallBold) + 12)
+                    let pill = NSRect(x: right - w, y: rect.midY - 8, width: w, height: 16)
+                    Theme.cursor.setFill(); NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
+                    drawText(t, in: pill, font: Theme.smallBold, color: .white, align: .center)
+                    right -= w + 8
                 } else if !r.key.isEmpty {
                     let w = textWidth(r.key, Theme.small)
                     drawText(r.key, in: NSRect(x: right - w, y: rect.minY, width: w + 2, height: rect.height), font: Theme.small, color: Theme.faint)
@@ -185,7 +196,7 @@ final class SidebarList: DrawnView {
     // MARK: Drops onto a row
 
     private func dropTarget(_ s: NSDraggingInfo) -> (String, NSDragOperation)? {
-        guard let row = row(at: convert(s.draggingLocation, from: nil)), let host = sidebar?.browser else { return nil }
+        guard let row = row(at: convert(s.draggingLocation, from: nil)), row.action == nil, let host = sidebar?.browser else { return nil }
         let op = host.sidebarDropOperation(s, into: row.path)
         return op.isEmpty ? nil : (row.path, op)
     }

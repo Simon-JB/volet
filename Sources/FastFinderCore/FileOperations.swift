@@ -267,6 +267,77 @@ public enum FileOperations {
         return result
     }
 
+    /// Makes a folder for the work that fills it. One undo takes back both, and nothing is left if the work came to nothing.
+    public static func making(_ dir: String, _ work: () -> OperationResult) -> OperationResult {
+        guard !Paths.exists(dir) else { return work() }
+        let base = Paths.nearestExisting(dir), made: OperationResult
+        do { made = try makeFolder(String(dir.dropFirst(base.count)), in: base) }
+        catch { var r = OperationResult(); r.errors = [error.localizedDescription]; return r }
+        var result = work()
+        if result.undo.isEmpty {
+            // Only ever removes folders that are empty.
+            var d = dir
+            while d.count > base.count, rmdir(d) == 0 { d = Paths.parent(d) }
+            if d.count <= base.count { return result }
+        }
+        result.undo = made.undo + result.undo
+        return result
+    }
+
+    /// Moves files to places given relative to `root`, making folders as needed. Never replaces: a taken name
+    /// gets a number. Files that swap names go around each other, whatever the order they come in.
+    public static func reorganize(_ moves: [(source: String, target: String)], folders: [String] = [], in root: String, progress: OperationProgress = OperationProgress()) -> OperationResult {
+        var result = OperationResult()
+        func folder(_ parts: [String]) throws -> String {
+            var dir = root
+            for p in parts {
+                guard p != "..", p != "." else { throw Message("“\(parts.joined(separator: "/"))” isn’t a valid place") }
+                dir = Paths.join(dir, p)
+                if !Paths.exists(dir) {
+                    guard mkdir(dir, 0o755) == 0 else { throw FileError(errno, dir) }
+                    result.undo.append(.created(dir))
+                } else if !Paths.isDirectory(dir) { throw Message("“\(p)” is a file, not a folder") }
+            }
+            return dir
+        }
+        for f in folders { do { result.produced.append(try folder(f.split(separator: "/").map(String.init))) } catch { result.errors.append(error.localizedDescription) } }
+        func key(_ p: String) -> [UInt8] { TextKey.fold(p.precomposedStringWithCanonicalMapping) }
+        // `at` is where the file is now, `source` where the user knows it.
+        var todo = moves.map { (at: $0.source, source: $0.source, target: $0.target) }
+        var waiting = Dictionary(todo.map { (key($0.at), 1) }, uniquingKeysWith: +), stuck = 0
+        while !todo.isEmpty {
+            if !progress.checkpoint() { result.cancelled = true; break }
+            let (at, source, target) = todo.removeFirst()
+            let own = key(at), wanted = key(Paths.join(root, target))
+            if wanted != own, waiting[wanted] != nil {
+                if stuck <= todo.count { stuck += 1; todo.append((at, source, target)); continue }
+                // Only circles are left: this one steps aside.
+                do {
+                    let aside = try place(at, uniquePath(at), keepBoth: true)
+                    result.undo.append(.moved(from: at, to: aside))
+                    todo.append((aside, source, target))
+                    waiting[own] = nil; waiting[key(aside)] = 1
+                    stuck = 0
+                    continue
+                } catch { result.errors.append(error.localizedDescription); result.failed.append(source); waiting[own] = nil; continue }
+            }
+            stuck = 0
+            waiting[own] = nil
+            progress.setCurrent(name: Paths.name(source))
+            do {
+                guard Paths.exists(at) else { throw FileError(ENOENT, source) }
+                let parts = target.split(separator: "/").map(String.init)
+                guard let last = parts.last, last != "..", last != "." else { throw Message("“\(target)” isn’t a valid place") }
+                var dst = Paths.join(try folder(Array(parts.dropLast())), last)
+                if dst == at { continue }
+                if sameItem(at, dst) { guard Darwin.rename(at, dst) == 0 else { throw FileError(errno, at) } } else { dst = try place(at, Paths.exists(dst) ? uniquePath(dst) : dst, keepBoth: true) }
+                result.undo.append(.moved(from: at, to: dst))
+                result.produced.append(dst)
+            } catch { result.errors.append(error.localizedDescription); result.failed.append(source) }
+        }
+        return result
+    }
+
     /// Reverses the steps. The result's own `undo` steps redo them.
     public static func undo(_ steps: [UndoStep], progress: OperationProgress = OperationProgress()) -> OperationResult {
         var result = OperationResult()

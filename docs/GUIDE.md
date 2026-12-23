@@ -17,6 +17,7 @@ Every key, and how each part of Volet behaves. Inside the app, `?` shows every s
 | `⌘,` | Settings: which permissions macOS has given the app, and buttons to grant the missing ones |
 | `⌥4` | Map of disk space for this folder |
 | `⌥5` | Find duplicates in this folder and everything under it |
+| `⌥6` | Inbox: name and put away new files |
 | `⌃⌘C` | Compare the two panes' folders and sync them |
 | `⌃⌘S` | Show or hide the sidebar: pinned folders, drives, servers, recent folders and the Trash (also the first button at the top left) |
 | `⇧⌘W` | Close pane (never fewer than two; `⌘\` shows just one) |
@@ -29,7 +30,7 @@ Every key, and how each part of Volet behaves. Inside the app, `?` shows every s
 | `⌘K` or the search field in the title bar | Go to, find or do: the best folders, files and actions in one list. `⇥` / `⇧⇥` narrow it to folders, files or actions only, listed in full. Typing `/` after a folder's name, or `→`, steps into the selected folder; `desktop/` or `dev/fast/` work as paths too, starting from any folder of that name. A typed path completes with `⇥` |
 | `⌘1`–`⌘9` | Pinned folders; `⌃⌘T` pins the current one |
 | `⇧↑` `⇧↓` / `⇧Space` | Mark a range / mark one; `esc` clears |
-| `⇧⌘C` / `⇧⌘M` | Copy / move to any folder you name. The other pane comes first, so `⇧⌘C` `↩` copies there (`F5` / `F6` also work). With more than two panes, the next one, the previous one and the rest are all listed |
+| `⇧⌘C` / `⇧⌘M` | Copy / move to any folder you name. A folder that doesn't exist yet is offered as **New folder**, and made along with the move or copy. The other pane comes first, so `⇧⌘C` `↩` copies there (`F5` / `F6` also work). With more than two panes, the next one, the previous one and the rest are all listed |
 | `⌘C` `⌘X` `⌘V` | Clipboard, shared with Finder |
 | `⌘E` / `⇧⌘E` | Extract the archive here / compress the marked items to a zip |
 | `⇧⌘S` / `⌥⌘S` | Work out the size of the marked folders / of every folder here again (sizes normally appear by themselves) |
@@ -90,6 +91,35 @@ By name in `⌘K`, first in the list of actions (`⇧⌘K`), or in the right-cli
 - Create PDF, Convert Image and Remove Background make new files next to the originals. Several pictures make one PDF.
 - Services come from macOS and other apps; shortcuts are all those in the Shortcuts app. What they do can't be undone from here.
 
+## Ask
+
+`⇧⌘A` opens a column at the right for questions and requests, in English or French. Your panes stay in use beside it, and each request is about the folder or the marked files in the pane you were last in. `⇧⌘A` again goes back to it, and `esc` closes it. If the screen is too small, it takes the place of the other pane until it closes.
+
+- **Questions**: "how many invoices do I have?", "combien ai-je payé à EDF au total ?", "what takes the most room?". The answer comes with the files it was found in, so you can check it. Subfolders are searched too.
+- **Summaries**: "summarize this folder", "résume les contrats d'assurance". You get a short overview, then a line on each file. It covers up to 60 files, the most recent first.
+- **Plans**: "range les factures par fournisseur et par année", "number the photos trip 01, trip 02". Every change is listed first, with the old name beside the new one. `↩` ticks a line, `E` edits its name or folder, `⌘↩` applies the ticked ones, and `⌘Z` undoes them all. Plans cover the marked files, or those directly in the folder.
+- Ask only renames, moves and makes folders. It can't delete or replace anything.
+- Amounts, dates and company names must be written in the file, or they are left out. The model can still misread a request or a file, so look over the list.
+- When a question could concern more than 60 files, it reads the 60 most likely ones and says so. A plan goes through every file it covers, so a large folder takes a while.
+- Ask is optional, and needs macOS 27.2 or later. Nothing is downloaded until you open it and agree: it uses a free language model, Qwen3 4B (2.27 GB, from huggingface.co). macOS prepares the model on first use and keeps about 2.3 GB more for it, so Ask wants 8 GB free before it downloads.
+- The model runs on your Mac with Core AI, which is part of macOS: there is nothing else to install, and files and requests stay there. It stays in memory for 10 minutes after your last request, or less if your Mac needs the room, since loading it takes 20 to 30 seconds and about 2.3 GB of free disk for a moment. After many requests it is reloaded to keep memory down.
+- It reads text, PDF, Word, PowerPoint, Excel and OpenDocument files, and scans. A file it can't read is never used for an answer.
+
+## Inbox
+
+`⌥6`, Inbox at the top of the sidebar, or the tray in the title bar opens a column with the files that have just arrived in Downloads and on the Desktop. That includes AirDrops, which macOS puts in Downloads, and screenshots. Each comes with a clearer name and, once Volet knows it, the folder where you put files like it. The sidebar and the tray show how many new ones are waiting.
+
+- It is off until you turn it on. **New** starts with the last seven days, and **Older** has the rest, read only while you look at it.
+- `F` lists the watched folders: `↩` stops watching one or starts again, and typing finds any other to add. Only files directly in a folder are listed, not its subfolders. A file you move there yourself in Volet isn't counted as new.
+- `↩` accepts, `→` changes the name, `M` picks a folder, with the ones used last at the top, or names a new one, `R` takes the folder of the file before, `S` skips a file and leaves it as it is, `Space` previews it, `P` shows it in a pane. The button or `⌘↩` accepts every file with a suggestion. `⌘Z` takes it back.
+- Nothing is renamed or moved until you accept it, and a taken name gets a number, so nothing is replaced. Inbox never suggests deleting a file.
+- Names look like "Who – What – Date". A file whose name is already clear keeps it, and one with nothing sure to go by is left for you.
+- Names come from rules first. When those aren't sure, Apple's own model, which is part of macOS, reads the file or looks at the picture, and Volet checks what it says against the file. That needs macOS 27 and Apple Intelligence, with nothing to download. It can still misread a scan, so look before you accept. Without it, the rules do what they can.
+- Folders are learned from what you move out of the watched folders in Volet, by who a file is from, what it is, and the words of its old and new names. One move is enough when the sender is the same, two when only the type of document or a word is. Each row shows where the file is and, after an arrow, where it would go; the selected one says why. A move you undo is forgotten, and moves made in the Finder aren't seen.
+- Folders named after a date are followed: once you put a bill from March 2026 in `Factures/2026` or `2026/03 - Mars`, one from January 2027 goes to that year's and month's folder. If that folder isn't there yet, Volet suggests making it, shown with a **+**, and `⌘Z` removes it again. It goes by the date in the name, or by the day the file arrived if that is how you file. A folder like `Rome 2026` is taken for a project and stays as it is.
+- Reading is done by a helper that quits when the last file is read, so Volet itself stays as small as with Inbox off.
+- Files are read one at a time in the background while Volet is open, and not while the Mac is in Low Power Mode, unless the column is open. Everything stays on your Mac. Files that are only in iCloud aren't downloaded to be read.
+
 ## Duplicates, comparing and the disk map
 
 These are panes too. The map and Find Duplicates open across the whole width; `⌘↩` shows the selected item in a pane beside them, and later ones go to the same pane. Compare takes the place of the two panes it compares and leaves the others. `⇥` moves between a tool and the panes, the line between them can be dragged, and `esc` or `×` closes the tool and brings back the panes as they were.
@@ -132,6 +162,7 @@ Sizes appear by themselves. The first time a folder is opened, those inside it a
 - Without Full Disk Access, `~/Library` and the Photos, Music and TV libraries are left out, as macOS would ask about each of them. They, and the folders containing them, show `–`. With access (System Settings › Privacy & Security) they are included.
 - `⇧⌘S` adds up any folder by hand, again if it has a size already. Network disks are only done that way and only follow changes made in Volet.
 - Files that are only in iCloud count as zero, and other disks mounted inside are skipped.
+- `FolderIndex` keeps the list of folders you can jump to in `folders`, with their dates in `folders.dates`. Only folders that changed are read again, and all of them once a day or with `⌥⌘R`.
 - `SizeIndex` keeps one line per folder in `~/Library/Application Support/Volet/sizes` (about 5 MB for 160,000 folders). It can be deleted at any time.
 
 ## Finding files
